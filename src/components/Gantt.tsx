@@ -1,5 +1,5 @@
 import { CaretDown, CaretRight, CheckCircle, CornersIn, CornersOut, DotsSixVertical, DotsThree, DownloadSimple, Plus } from '@phosphor-icons/react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react';
 import { planShift, type Group, type ProjectDetail, type Task, type TaskInput, type Subtask } from '../lib/api';
 import { addDays, coveredDays, dayNumber, diffDays, fmtDayMonth, fmtShort, fmtNum, fromDayNumber, mondayOf, WEEKDAY_SHORT, weekday, workDays } from '../lib/dates';
 import { cx, IconButton } from './ui';
@@ -502,8 +502,13 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
           const totalDays = coveredDays(r.tasks, project.satWeight, project.sunWeight);
           const collapsed = g ? !!g.collapsed : collapsedUngrouped;
           const toggleGroup = () => g ? onToggleGroup(g, !collapsed) : onToggleUngrouped(!collapsed);
+          // Màu hàng nhóm theo tỉ lệ hoàn thành: 100% xanh (xong), quá hạn (hết ngày kết thúc mà chưa xong) đỏ,
+          // đang làm pha từ vàng sang xanh theo %, 0% giữ xám trung tính.
+          const groupLate = !!span && span.end < today && avg < 100;
+          const tone = !r.tasks.length ? undefined : avg >= 100 ? 'var(--ok)' : groupLate ? 'var(--danger)' : avg > 0 ? `color-mix(in srgb, var(--ok) ${avg}%, var(--warning))` : undefined;
+          const toneTitle = !r.tasks.length ? undefined : avg >= 100 ? 'Đã xong' : groupLate ? 'Quá hạn' : avg > 0 ? 'Đang làm' : 'Chưa bắt đầu';
           return (
-            <div key={`g-${key}`} data-group-key={key} data-group-row={g?.id} className={cx('gantt-row gantt-group border-b border-line', groupDrag?.active && groupDrag.id === g?.id && 'is-dragging', groupDrag?.active && g && groupDrag.overId === g.id && (groupDrag.after ? 'drop-after' : 'drop-before'))}>
+            <div key={`g-${key}`} data-group-key={key} data-group-row={g?.id} data-tone={tone ? '' : undefined} style={tone ? { '--g-tone': tone } as CSSProperties : undefined} className={cx('gantt-row gantt-group border-b border-line', groupDrag?.active && groupDrag.id === g?.id && 'is-dragging', groupDrag?.active && g && groupDrag.overId === g.id && (groupDrag.after ? 'drop-after' : 'drop-before'))}>
               <div className="gantt-left min-h-9 gantt-group-left">
                 <div className="c-no flex items-center justify-center">
                   <IconButton label={collapsed ? 'Mở nhóm' : 'Thu gọn nhóm'} title={g && canEdit && onReorderGroups ? 'Bấm: thu/mở nhóm · Kéo: đổi thứ tự nhóm' : undefined} className={cx('!h-7 !w-7', g && canEdit && onReorderGroups && 'cursor-grab active:cursor-grabbing')} style={{ touchAction: 'none' }}
@@ -538,7 +543,14 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
                 </div>
                 <div className="c-asg" />
                 <div className="c-sup" />
-                <div className="num px-2 text-[12px] font-bold text-ink-2">{r.tasks.length ? `${avg}%` : ''}</div>
+                <div className="flex items-center gap-2 px-2" title={toneTitle}>
+                  {r.tasks.length > 0 && (
+                    <>
+                      <span className="prog-bar h-1.5 flex-1 overflow-hidden rounded-full bg-fill"><span className="block h-full rounded-full" style={{ width: `${avg}%`, background: tone ?? 'var(--fill-2)' }} /></span>
+                      <span className="num w-8 shrink-0 text-right text-[12px] font-bold" style={{ color: tone ?? 'var(--ink-2)' }}>{avg}%</span>
+                    </>
+                  )}
+                </div>
                 <div className="c-start num px-2 text-[12px] text-muted">{span ? fmtShort(span.start) : ''}</div>
                 <div className="c-end num px-2 text-[12px] text-muted">{span ? fmtShort(span.end) : ''}</div>
                 <div className="c-days num px-2 text-right text-[12px] font-bold text-ink-2" title="Số ngày công của nhóm (ngày trùng chỉ tính một lần)">{totalDays ? fmtNum(totalDays) : ''}</div>
@@ -547,7 +559,7 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
                 <div className="gantt-days min-h-9">
                   {dayCells(`g-${key}`)}
                   {span && (
-                    <span className="pointer-events-none absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full" style={{ left: x(span.start) + 2, width: (diffDays(span.start, span.end) + 1) * dayWidth - 4, background: 'var(--fill-2)' }} />
+                    <span className="pointer-events-none absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full" style={{ left: x(span.start) + 2, width: (diffDays(span.start, span.end) + 1) * dayWidth - 4, background: tone ? `color-mix(in srgb, ${tone} 55%, transparent)` : 'var(--fill-2)' }} />
                   )}
                 </div>
               )}

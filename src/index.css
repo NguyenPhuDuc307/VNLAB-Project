@@ -394,6 +394,8 @@ body::before {
 /* Hàng nhóm: dải nền pha nhẹ (không viền đậm), cả phần bảng lẫn phần lưới ngày. */
 .gantt-group { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
 .gantt-group-left { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
+/* Hàng nhóm có màu tiến độ (--g-tone đặt inline theo %): pha nhẹ màu đó vào nền thay cho xám. */
+.gantt-group[data-tone], .gantt-group[data-tone] .gantt-group-left { background: color-mix(in srgb, var(--g-tone) 9%, var(--surface)); }
 .gantt-group .gantt-days .gantt-day.weekend { background: color-mix(in srgb, var(--ink) 3.5%, transparent); }
 /* Ranh giới tháng: vạch mảnh màu chính ở mép trái ngày mồng 1, chạy suốt đầu bảng và mọi hàng. */
 .gantt-day.month-start { box-shadow: inset 1.5px 0 0 color-mix(in srgb, var(--primary) 55%, transparent); }
