@@ -139,7 +139,8 @@ export const BOOKMARKLET_SOURCE = String.raw`(function () {
   function closeModal() {
     var m = visibleModals().pop();
     if (!m) return;
-    var x = m.querySelector('.modal-header .close, [data-dismiss="modal"], .modal-header button[aria-label="Close"], button.close');
+    /* Getfly dùng div.colse-modal (viết sai chính tả, có i.fa-times) làm nút đóng; Escape không đóng được (30/11/2026). */
+    var x = m.querySelector('.colse-modal, .modal-header .close, [data-dismiss="modal"], .modal-header button[aria-label="Close"], button.close');
     if (x) x.click();
     else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
   }

@@ -21,7 +21,7 @@ test('Bookmarklet Hoàn thành Getfly: URL javascript:, chứa trang popup và l
   assert.ok(!/\balert\(|\bconfirm\(/.test(src)); // không dùng hộp thoại chặn
   assert.doesNotThrow(() => new Function(src)); // cú pháp hợp lệ
   // Chỉ nhận hộp việc mới mở sau khi đổi hash (Getfly có việc trùng tên), đối chiếu id / mã, hash trùng thì về #/tasks trước.
-  for (const s of ['MutationObserver', 'before.indexOf(m) < 0', 'verifyTask', "'task_id=' + it.getflyId", 'closeAll()', "location.hash === target", "location.hash = '#/tasks'"]) assert.ok(src.includes(s), s);
+  for (const s of ['MutationObserver', 'before.indexOf(m) < 0', 'verifyTask', "'task_id=' + it.getflyId", 'closeAll()', "location.hash === target", "location.hash = '#/tasks'", '.colse-modal']) assert.ok(src.includes(s), s);
 });
 
 test('Popup Getfly: báo sẵn sàng, chỉ nhận Bắt đầu từ đúng popup và không chạy hai lần', () => {
