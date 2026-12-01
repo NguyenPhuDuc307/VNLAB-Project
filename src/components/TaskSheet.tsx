@@ -1,9 +1,10 @@
 import { SubtasksEditor } from './SubtasksEditor';
 import { ArrowDown, ArrowUp, ClockCounterClockwise, Trash } from '@phosphor-icons/react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { api, planShift, useAction, useCan, type GetflyTaskLink, type ProjectDetail, type Task, type TaskHistory, type TaskInput } from '../lib/api';
 import { useGetflyStatus } from './GetflyBox';
+import { mergeGetflyNote } from '../lib/getfly-note';
 import { fmtNum, fmtShort, workDays } from '../lib/dates';
 import { Button, DateInput, Field, IconButton, Input, MoreButton, Select, Sheet, SectionLabel, Textarea, useFeedback } from './ui';
 
@@ -176,10 +177,14 @@ export function TaskSheet({ open, onClose, project, task, groupId = null, phaseI
           {(project.getflyCreatorId || f.getflyNote) && (
             <label className="-mt-1 mb-3 flex items-start gap-2 text-[13px] text-ink-2">
               <input type="checkbox" checked={!!f.getflyNote} onChange={(e) => setF({ ...f, getflyNote: e.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--primary)]" />
-              <span>Gửi ghi chú lên Getfly <span className="text-muted">— bỏ tích thì chỉ lưu ở đây</span></span>
+              <span>Gửi ghi chú lên Getfly <span className="text-muted">— bỏ tích thì chỉ lưu ở đây; phần “Mô tả trên Getfly” không bao giờ gửi ngược</span></span>
             </label>
           )}
-          {task && <GetflyLinkField project={project} task={task} readOnly={readOnly} />}
+          {task && <GetflyLinkField project={project} task={task} readOnly={readOnly}
+            // Mô tả Getfly đưa vào ô ghi chú của bảng (người dùng bấm Lưu mới ghi); không ghi gì lên Getfly.
+            onPull={(text) => setF((prev) => ({ ...prev, note: mergeGetflyNote(prev.note ?? '', text) }))}
+            // Gắn tay khi ghi chú đang trống: server đã điền mô tả Getfly — cập nhật ô ghi chú để bấm Lưu không xoá mất.
+            onNoteFilled={(note) => setF((prev) => ((prev.note ?? '').trim() ? prev : { ...prev, note }))} />}
           {task && (
             <div className="mb-3 text-[13px]">
               <SectionLabel>Kế hoạch gốc</SectionLabel>
@@ -212,15 +217,29 @@ export function TaskSheet({ open, onClose, project, task, groupId = null, phaseI
 }
 
 /** "Mã Getfly": việc tương ứng trên Getfly; gắn tay bằng link / id / mã khi đồng bộ báo trùng tên. Không xoá gì trên Getfly. */
-function GetflyLinkField({ project, task, readOnly }: { project: ProjectDetail; task: Task; readOnly: boolean }) {
+function GetflyLinkField({ project, task, readOnly, onPull, onNoteFilled }: { project: ProjectDetail; task: Task; readOnly: boolean; onPull: (text: string) => void; onNoteFilled: (note: string) => void }) {
+  const { toast } = useFeedback();
   const status = useGetflyStatus();
   // Sheet giữ bản chụp của việc lúc mở: kết quả gắn / bỏ gắn lưu ở đây để hiện ngay.
   const [link, setLink] = useState<GetflyTaskLink | null>(task.getfly ?? null);
   const [ref, setRef] = useState('');
   const [error, setError] = useState('');
   useEffect(() => { setLink(task.getfly ?? null); setRef(''); setError(''); }, [task]);
-  const act = useAction((r: string) => api<{ getfly: GetflyTaskLink | null }>(`/projects/${project.id}/tasks/${task.id}/getfly-link`, { method: 'PUT', body: { ref: r } }), {
-    onSuccess: (r) => { setLink(r.getfly); setRef(''); setError(''); },
+  const act = useAction((r: string) => api<{ getfly: GetflyTaskLink | null; noteFilled?: boolean; note?: string }>(`/projects/${project.id}/tasks/${task.id}/getfly-link`, { method: 'PUT', body: { ref: r } }), {
+    onSuccess: (r) => {
+      setLink(r.getfly); setRef(''); setError('');
+      if (r.noteFilled && r.note) { onNoteFilled(r.note); toast('Đã lấy mô tả trên Getfly vào ghi chú (ghi chú đang trống)'); }
+    },
+  });
+  // Chỉ đọc Getfly; kết quả đưa vào ô ghi chú (thêm phía dưới, không xoá ghi chú đang có).
+  // useMutation (không làm mới dữ liệu dự án): làm mới sẽ nạp lại bảng từ việc đã lưu và mất phần vừa đưa vào ô ghi chú.
+  const pull = useMutation({
+    mutationFn: () => api<{ description: string }>(`/projects/${project.id}/tasks/${task.id}/getfly-task`),
+    onSuccess: (r) => {
+      if (!r.description.trim()) return toast('Mô tả trên Getfly trống', 'error');
+      onPull(r.description);
+      toast('Đã đưa mô tả Getfly vào ghi chú — bấm Lưu để giữ');
+    },
   });
   if (!status.data?.configured || (!project.getflyCreatorId && !link)) return null;
   if (readOnly && !link) return null;
@@ -233,7 +252,8 @@ function GetflyLinkField({ project, task, readOnly }: { project: ProjectDetail; 
           {link.id ? <a href={`${status.data.webOrigin}/#/tasks/?task_id=${link.id}`} target="_blank" rel="noreferrer" className="num min-w-0 break-words font-semibold text-primary hover:underline">{link.code || `id ${link.id}`}</a>
             : <span className="num min-w-0 break-words font-semibold">{link.code}</span>}
           {link.adopted && <span className="shrink-0 rounded-full bg-ok-soft px-2 py-0.5 text-[11.5px] font-semibold text-ok">có sẵn</span>}
-          {!readOnly && <button type="button" className="ml-auto shrink-0 text-[12px] font-semibold text-muted hover:text-danger disabled:opacity-50" disabled={act.isPending} onClick={unlink}>Bỏ gắn</button>}
+          {!readOnly && <button type="button" className="ml-auto shrink-0 text-[12px] font-semibold text-primary hover:underline disabled:opacity-50" disabled={pull.isPending} onClick={() => { setError(''); pull.mutate(undefined, { onError: (e) => setError((e as Error).message) }); }}>{pull.isPending ? 'Đang lấy…' : 'Lấy mô tả từ Getfly'}</button>}
+          {!readOnly && <button type="button" className="shrink-0 text-[12px] font-semibold text-muted hover:text-danger disabled:opacity-50" disabled={act.isPending} onClick={unlink}>Bỏ gắn</button>}
         </div>
       )}
       {!readOnly && (

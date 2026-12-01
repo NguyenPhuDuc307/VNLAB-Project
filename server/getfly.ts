@@ -8,6 +8,8 @@
 //   - Không đồng bộ tiến độ / trạng thái hoàn thành: API v3 từ chối task_progress / task_status, không có lệnh
 //     hoàn thành, còn /task/process của web chỉ nhận token đăng nhập (đã thử 13/11/2026). Đã bỏ hẳn phần này.
 //     Mô tả chỉ bổ sung danh sách task con, không gửi ghi chú nội bộ.
+//   - Chi tiết: GET /api/v3/tasks/detail?task_code=… (chỉ đọc). Mô tả người khác viết trên Getfly chỉ được ĐỌC về ghi chú
+//     VNLab (getGetflyTask / pullGetflyDescription / tự điền khi nhận việc mà ghi chú trống), không bao giờ ghi ngược.
 // Mỗi nhóm gắn một việc cha có sẵn trên Getfly -> việc chính (-> việc con nếu việc có "việc cha" cùng nhóm);
 // không đồng bộ task con. Chỉ đồng bộ nhóm đã gắn cha; giữ nguyên các liên kết của mục bị bỏ qua.
 // Quy định xoá (chủ dự án, 25/11/2026): app chỉ được xoá trên Getfly việc LÁ do chính app tạo. KHÔNG BAO GIỜ xoá
@@ -20,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { HTTPException } from 'hono/http-exception';
 import { sql } from './db.ts';
 import * as D from './data.ts';
+import { getflyDescriptionText, managedBlockText, mergeGetflyNote, stripGetflySection, type PullMode } from '../src/lib/getfly-note.ts';
 
 const base = () => (process.env.GETFLY_BASE_URL ?? '').trim().replace(/\/+$/, '');
 const apiKey = () => (process.env.GETFLY_API_KEY ?? '').trim();
@@ -120,6 +123,135 @@ export async function findGetflyTask(input: string) {
   return { id: Number(t.task_id), code: t.task_code, name: t.task_name, projectId: String(t.project_id ?? ''), projectName: t.project_name ?? '' };
 }
 
+// ---------------------------------------------------------------- đọc chi tiết việc (chỉ đọc)
+// GET /api/v3/tasks/detail?task_code=… (đã kiểm chứng 01/12/2026): { task_info: {…, name_status, creator_name, receiver_name},
+// task_childs: [{ task_id, task_name, task_parent, task_status, name_status, task_progress, … }], accounts }.
+// Chỉ nhận task_code (task_id -> "Mã công việc không hợp lệ"); không trả việc cha. Không có mã thì tra mã từ liên kết / danh sách.
+export type GetflyTaskDetail = {
+  id: number; code: string; name: string; url: string;
+  description: string; vnlabBlock: string; descriptionHtml: string;
+  startDate: string | null; endDate: string | null; status: string; statusName: string; progress: number | null;
+  receiver: { id: string; name: string } | null; creator: { id: string; name: string } | null;
+  project: { id: string; name: string } | null;
+  children: { id: number; name: string; status: string; statusName: string; progress: number | null; receiver: string }[];
+};
+const str = (v: unknown) => (v == null ? '' : String(v));
+const num = (v: unknown) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+const isCode = (s: string) => /^[A-Z]+\/\d{4}-\d{2}\/\d+$/i.test(s);
+
+/** Mã việc Getfly từ link / id / mã: mã thì dùng luôn; id thì tra liên kết đã lưu, không có mới lật danh sách. */
+async function codeOf(ref: string) {
+  const s = ref.trim();
+  if (!s) throw new GetflyError(400, { message: 'Nhập link, id hoặc mã việc Getfly' });
+  if (isCode(s)) return s;
+  const id = (s.match(/task_id=(\d+)/) ?? s.match(/^(\d+)$/))?.[1];
+  if (id) {
+    const [l] = await sql<{ getflyCode: string }[]>`select getfly_code from getfly_links where getfly_id = ${Number(id)} and getfly_code <> '' limit 1`;
+    if (l) return l.getflyCode;
+    // Việc cha của nhóm / phase lưu ở projects.getfly_groups ({ id, code }) — thường không còn trong
+    // danh sách /tasks (việc cũ / của người khác) nên phải tra ở đây trước khi lật danh sách.
+    const [g] = await sql<{ code: string }[]>`
+      select v->>'code' as code from projects, jsonb_each(getfly_groups) e(k, v)
+      where v->>'id' = ${id} and coalesce(v->>'code', '') <> '' limit 1`;
+    if (g) return g.code;
+  }
+  return (await findGetflyTask(s)).code;
+}
+
+/** Chi tiết một việc Getfly (CHỈ ĐỌC): tên, mô tả (chữ, đã bỏ khối app quản lý), ngày, trạng thái, người nhận / tạo, việc con. */
+export async function getGetflyTask(ref: string): Promise<GetflyTaskDetail> {
+  const code = await codeOf(ref);
+  let r: { task_info?: Json; task_childs?: Json[] } | null;
+  try { r = await gf('GET', `/tasks/detail?task_code=${encodeURIComponent(code)}`); }
+  catch (err) {
+    if (/không tồn tại/i.test((err as Error).message)) throw new GetflyError(404, { message: `Không thấy việc Getfly ${code}` });
+    throw err;
+  }
+  const t = r?.task_info;
+  if (!t || typeof t !== 'object') throw new GetflyError(502, { message: `Getfly không trả chi tiết việc ${code}` });
+  const html = str(t.task_description);
+  const id = Number(t.task_id);
+  return {
+    id, code: str(t.task_code) || code, name: str(t.task_name), url: `${getflyWebOrigin()}/#/tasks/?task_id=${id}`,
+    description: getflyDescriptionText(html), vnlabBlock: managedBlockText(html), descriptionHtml: html,
+    startDate: str(t.task_start_date) || null, endDate: str(t.task_end_date) || null,
+    status: str(t.task_status), statusName: str(t.name_status), progress: num(t.task_progress),
+    receiver: t.task_receiver ? { id: str(t.task_receiver), name: str(t.receiver_name) } : null,
+    creator: t.task_creator ? { id: str(t.task_creator), name: str(t.creator_name) } : null,
+    project: t.project_id ? { id: str(t.project_id), name: str(t.project_name) } : null,
+    children: (Array.isArray(r?.task_childs) ? r!.task_childs : []).map((c) => ({
+      id: Number(c.task_id), name: str(c.task_name), status: str(c.task_status), statusName: str(c.name_status), progress: num(c.task_progress), receiver: str(c.receiver_name),
+    })),
+  };
+}
+
+/** Ghi mô tả Getfly vào ghi chú khi ghi chú đang TRỐNG (nhận việc có sẵn / gắn tay). Không bao giờ ghi đè ghi chú đã có.
+ *  Trả ghi chú mới nếu đã ghi, không thì null. */
+async function fillEmptyNote(projectId: string, taskId: string, html: string | null | undefined) {
+  const text = getflyDescriptionText(html);
+  if (!text) return null;
+  const note = mergeGetflyNote('', text);
+  const [row] = await sql<{ id: string }[]>`
+    update tasks set note = ${note}, updated_at = now() where id = ${taskId} and project_id = ${projectId} and btrim(note) = '' returning id`;
+  if (!row) return null;
+  await sql`insert into task_history (task_id, project_id, user_id, field, old_value, new_value) values (${taskId}, ${projectId}, ${null}, 'note', ${null}, ${note})`;
+  await D.touch(projectId);
+  return note;
+}
+
+/** Lấy mô tả việc Getfly đã gắn vào ghi chú VNLab (thao tác chủ động). append: ghi chú trống thì điền, có phần Getfly cũ thì
+ *  thay phần đó, còn lại thêm phía dưới dưới dòng "— Mô tả trên Getfly —"; replace: thay cả ghi chú. Không ghi gì lên Getfly. */
+export async function pullGetflyDescription(projectId: string, taskId: string, mode: PullMode = 'append', actorId: string | null = null) {
+  const [link] = await sql<{ getflyCode: string; getflyId: string | null }[]>`select getfly_code, getfly_id from getfly_links where project_id = ${projectId} and local_id = ${taskId}`;
+  if (!link || (!link.getflyCode && link.getflyId == null)) throw new GetflyError(400, { message: 'Việc chưa gắn với việc Getfly — gắn (link_getfly_task) hoặc đồng bộ trước' });
+  const g = await getGetflyTask(link.getflyCode || String(link.getflyId));
+  const [cur] = await sql<{ note: string }[]>`select note from tasks where id = ${taskId} and project_id = ${projectId}`;
+  if (!cur) throw new GetflyError(404, { message: 'Không thấy việc trong dự án' });
+  const getfly = { id: g.id, code: g.code, name: g.name };
+  if (!g.description) return { changed: false, note: cur.note, getfly, reason: 'Mô tả trên Getfly trống (ngoài danh sách task con do app ghi)' };
+  const note = mergeGetflyNote(cur.note ?? '', g.description, mode);
+  if (note === (cur.note ?? '').trim()) return { changed: false, note: cur.note, getfly, reason: 'Ghi chú đã có đúng mô tả này' };
+  const t = await D.updateTask(projectId, taskId, { note }, actorId);
+  return { changed: true, note: t.note, getfly };
+}
+
+/** Các việc Getfly của dự án (việc đã gắn + việc cha của nhóm) kèm mô tả — một lượt lật danh sách, CHỈ ĐỌC. */
+export async function listGetflyTasks(projectId: string, groupId?: string) {
+  const bundle = await D.projectBundle(projectId);
+  const [p] = await sql<Pick<D.ProjectRow, 'getflyGroups'>[]>`select getfly_groups from projects where id = ${projectId}`;
+  const groups = (p?.getflyGroups ?? {}) as GroupParents;
+  const groupName = new Map(bundle.groups.map((g) => [g.id, g.name]));
+  const phaseName = new Map(bundle.phases.map((x) => [x.id, x.name]));
+  const links = await loadLinks(projectId);
+  const byTask = new Map(bundle.tasks.map((t) => [t.id, t]));
+  const rows: { kind: 'group-parent' | 'task'; vnlab: Json; getflyId: number | null; code: string }[] = [];
+  for (const [key, g] of Object.entries(groups)) {
+    const [ph, gid] = key.includes(':') ? key.split(':') : [null, key];
+    if (groupId && gid !== groupId) continue;
+    if (g?.id) rows.push({ kind: 'group-parent', vnlab: { group: groupName.get(gid!) ?? gid, groupId: gid, ...(ph ? { phase: phaseName.get(ph) ?? ph } : {}) }, getflyId: Number(g.id), code: g.code ?? '' });
+  }
+  for (const l of links) {
+    const t = byTask.get(l.localId);
+    if (!t || (groupId && t.groupId !== groupId)) continue;
+    rows.push({ kind: 'task', vnlab: { taskId: t.id, vnlabName: t.name, group: t.groupId ? groupName.get(t.groupId) ?? null : null, adopted: !!l.adopted, noteEmpty: !(t.note ?? '').trim() }, getflyId: l.getflyId, code: l.getflyCode });
+  }
+  const want = new Set(rows.map((r) => r.getflyId).filter((x): x is number => x != null));
+  const found = new Map<number, GTask>();
+  if (want.size) {
+    const min = Math.min(...want);
+    await scanTasks((t) => { const id = Number(t.task_id); if (want.has(id)) { found.set(id, t); want.delete(id); } return want.size === 0; },
+      30, (page) => page.length > 0 && page.every((t) => Number(t.task_id) < min));
+  }
+  return rows.map((r) => {
+    const t = r.getflyId != null ? found.get(r.getflyId) : undefined;
+    return {
+      kind: r.kind, ...r.vnlab, getflyId: r.getflyId, code: t?.task_code ?? r.code,
+      ...(t ? { name: t.task_name, description: getflyDescriptionText(t.task_description), startDate: t.task_start_date ?? null, endDate: t.task_end_date ?? null, status: t.task_status }
+        : { missing: 'Không thấy trên Getfly (đã xoá hoặc quá cũ) — thử get_getfly_task' }),
+    };
+  });
+}
+
 let usersCache: { at: number; rows: { id: string; name: string; email: string; dept: string }[] } | null = null;
 /** Người dùng Getfly (để ghép người phụ trách / chọn người tạo). Lưu đệm 10 phút. */
 export async function getflyUsers() {
@@ -136,14 +268,24 @@ type Link = { localId: string; parentLocal: string | null; getflyCode: string; g
 const parentLocalId = (pl: string | null) => (pl?.startsWith('t:') ? pl.slice(2) : pl);
 const loadLinks = async (projectId: string): Promise<Link[]> => (await sql<Link[]>`select local_id, parent_local, getfly_code, getfly_id, hash, adopted from getfly_links where project_id = ${projectId}`)
   .map((l) => ({ ...l, getflyId: l.getflyId == null ? null : Number(l.getflyId), adopted: l.adopted === true }));
-/** Việc được giữ trên Getfly (chỉ quên liên kết, không xoá): được bảo vệ, nhận có sẵn, hoặc là việc cha của việc khác. */
-async function keepOnGetfly(links: Link[], tasks: Pick<D.TaskRow, 'parentTaskId'>[]) {
+/** Việc được giữ trên Getfly (chỉ quên liên kết, không xoá): được bảo vệ, nhận có sẵn, hoặc vẫn là việc cha trên Getfly.
+ *  "Việc cha" xét theo việc con CÒN trên Getfly: `deleted` = liên kết vừa xoá trên Getfly trong lượt này (xử lý việc con
+ *  trước), nên việc cha app tạo mà mọi việc con đã bị xoá thành việc lá và được xoá theo — không bị bỏ lại mồ côi,
+ *  mất liên kết. Việc con được giữ (nhận có sẵn, lỗi xoá, ngoài phạm vi) vẫn giữ việc cha. Việc con chỉ có bên Project
+ *  (chưa đồng bộ) không có trên Getfly nên không tính. */
+async function keepOnGetfly(links: Link[]) {
   const isProtected = await protectedTasks(links);
-  const parents = new Set<string>();
-  for (const t of tasks) if (t.parentTaskId) parents.add(t.parentTaskId);
-  for (const l of links) { const pid = parentLocalId(l.parentLocal); if (pid && !pid.startsWith('g:')) parents.add(pid); }
-  return (l: Link): string | null => isProtected(l) ? 'việc cha được gắn' : l.adopted ? 'việc có sẵn trên Getfly' : parents.has(l.localId) ? 'đang là việc cha' : null;
+  const children = new Map<string, string[]>();
+  for (const l of links) {
+    const pid = parentLocalId(l.parentLocal);
+    if (pid && !pid.startsWith('g:')) children.set(pid, [...(children.get(pid) ?? []), l.localId]);
+  }
+  return (l: Link, deleted: ReadonlySet<string> = new Set()): string | null => isProtected(l) ? 'việc cha được gắn'
+    : l.adopted ? 'việc có sẵn trên Getfly'
+    : (children.get(l.localId) ?? []).some((c) => !deleted.has(c)) ? 'đang là việc cha' : null;
 }
+/** Id Getfly các việc chính app đã tạo (getfly_created) — giữ dấu "app tạo" kể cả khi liên kết bị gỡ rồi nhận lại theo tên. */
+const createdByApp = async () => new Set((await sql<{ getflyId: string }[]>`select getfly_id from getfly_created`).map((r) => Number(r.getflyId)));
 export type GetflyScope = { groupId?: string; taskId?: string };
 /** parentLocal "g:<groupId>" hoặc "g:<phaseId>:<groupId>" (việc cha gắn riêng theo phase) có thuộc nhóm này không. */
 const inGroup = (parentLocal: string | null, groupId: string) => !!parentLocal && (parentLocal === `g:${groupId}` || parentLocal.endsWith(`:${groupId}`));
@@ -269,7 +411,8 @@ const subtasksEnd = '<!-- vnlab-project:subtasks:end -->';
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 /** Khối mô tả do app quản lý: ghi chú (chỉ khi việc được tích gửi) + danh sách task con. */
 function managedDescription(t: { note?: string; getflyNote?: boolean; subtasks?: D.Subtask[] }) {
-  const note = t.getflyNote ? (t.note ?? '').trim() : '';
+  // Phần ghi chú lấy từ mô tả Getfly (giữa hai dòng mốc) không bao giờ gửi ngược lên Getfly.
+  const note = t.getflyNote ? stripGetflySection(t.note ?? '') : '';
   const subtasks = t.subtasks ?? [];
   if (!note && !subtasks.length) return '';
   const notePart = note ? `<p>${escapeHtml(note).replace(/\r?\n/g, '<br>')}</p>` : '';
@@ -407,7 +550,7 @@ export async function syncGetfly(projectId: string, onProgress: Progress = () =>
     items.sort((a, b) => Number(!!a.parentLocal?.startsWith('t:')) - Number(!!b.parentLocal?.startsWith('t:')));
     const links = new Map((await loadLinks(projectId)).map((l) => [l.localId, l]));
     const isProtected = await protectedTasks([...links.values()]);
-    const keepReason = await keepOnGetfly([...links.values()], bundle.tasks);
+    const keepReason = await keepOnGetfly([...links.values()]);
     await resolveLinkCodes(projectId, [...links.values()].filter((l) => selected.some((t) => t.id === l.localId)));
     const r: GetflyResult = { created: 0, adopted: 0, updated: 0, deleted: 0, unlinked: 0, unchanged: 0, errors: [], warnings, syncedAt: '' };
     const save = async (l: Link) => {
@@ -441,14 +584,22 @@ export async function syncGetfly(projectId: string, onProgress: Progress = () =>
       const forMatch = fresh.map((it) => it.info.task_parent !== undefined ? it
         : { ...it, info: { ...it.info, task_parent: links.get(parentLocalId(it.parentLocal)!)?.getflyId ?? undefined } });
       const { adopt, ambiguous } = matchExisting(forMatch, [...seen.values()], taken);
+      const mine = adopt.size ? await createdByApp() : new Set<number>();
       for (const it of fresh) {
         const t = adopt.get(it.localId);
         if (t) {
+          // Việc app từng tạo (liên kết đã bị gỡ) được nhận lại nhưng vẫn là "app tạo": gỡ khỏi Getfly sẽ xoá được.
+          const own = mine.has(Number(t.task_id));
           // hash rỗng: bước 2 sẽ PUT giá trị của VNLab (tên, ngày, cha, người nhận, mô tả) lên việc vừa nhận.
-          await save({ localId: it.localId, parentLocal: it.parentLocal, getflyCode: t.task_code, getflyId: Number(t.task_id), hash: '', adopted: true });
+          await save({ localId: it.localId, parentLocal: it.parentLocal, getflyCode: t.task_code, getflyId: Number(t.task_id), hash: '', adopted: !own });
           adoptedIds.add(it.localId);
           r.adopted++;
-          warnings.push(`Nhận việc có sẵn trên Getfly: ${t.task_code} "${t.task_name}" ↔ ${it.label}`);
+          // Ghi chú VNLab đang trống: điền mô tả của việc trên Getfly (người tạo việc viết). Có ghi chú thì không đụng.
+          if (!(byTask.get(it.localId)?.note ?? '').trim()) {
+            try { if (await fillEmptyNote(projectId, it.localId, t.task_description)) warnings.push(`Lấy mô tả Getfly ${t.task_code} vào ghi chú (đang trống) của ${it.label}`); }
+            catch (err) { warnings.push(`Chưa lấy được mô tả Getfly cho ${it.label}: ${(err as Error).message}`); }
+          }
+          warnings.push(`${own ? 'Nhận lại việc app đã tạo' : 'Nhận việc có sẵn'} trên Getfly: ${t.task_code} "${t.task_name}" ↔ ${it.label}`);
         } else if (ambiguous.has(it.localId)) {
           skipped.add(it.localId);
           warnings.push(`Bỏ qua ${it.label}: trùng tên với nhiều việc trên Getfly (${ambiguous.get(it.localId)!.join(', ')}) — gắn tay`);
@@ -478,10 +629,11 @@ export async function syncGetfly(projectId: string, onProgress: Progress = () =>
     const gone = [...links.values()].filter((l) => !alive.has(l.localId) && mayUnlink(l)).sort((a, b) => depth(b) - depth(a));
     const total = gone.length + items.length;
     let step = 0;
+    const removed = new Set<string>();
     onProgress(0, total);
     for (const l of gone) {
       onProgress(++step, total);
-      const keep = keepReason(l);
+      const keep = keepReason(l, removed);
       if (keep) {
         // Không gọi Getfly: chỉ quên liên kết.
         r.unlinked++;
@@ -491,6 +643,7 @@ export async function syncGetfly(projectId: string, onProgress: Progress = () =>
           try { await gf('DELETE', '/tasks', { task_code: l.getflyCode }); }
           catch (err) { if (!/không tồn tại/i.test((err as Error).message)) { r.errors.push(`Xoá ${l.getflyCode}: ${(err as Error).message}`); continue; } }
         }
+        removed.add(l.localId);
         r.deleted++;
       }
       links.delete(l.localId);
@@ -540,6 +693,7 @@ export async function syncGetfly(projectId: string, onProgress: Progress = () =>
           const res = await gf<{ task_id?: number | string }>('POST', '/tasks', { ...people, task_info: { ...info, task_creator: p.getflyCreatorId } });
           const id = Number(res.task_id);
           if (!id) throw new GetflyError(502, { message: 'Getfly không trả id việc' });
+          await sql`insert into getfly_created (getfly_id, project_id) values (${id}, ${projectId}) on conflict do nothing`;
           link = { localId: it.localId, parentLocal: it.parentLocal, getflyCode: '', getflyId: id, hash };
           pendingCode.set(id, link);
           r.created++;
@@ -591,10 +745,10 @@ export async function getflyLinkCount(projectId: string) {
 // Bỏ gắn / đổi sang việc khác chỉ quên liên kết cũ, không gọi DELETE.
 export type GetflyTaskLink = { code: string; id: number | null; adopted: boolean };
 
-export async function linkGetflyTask(projectId: string, taskId: string, ref: string): Promise<{ getfly: GetflyTaskLink | null; unlinked?: GetflyTaskLink }> {
+export async function linkGetflyTask(projectId: string, taskId: string, ref: string): Promise<{ getfly: GetflyTaskLink | null; unlinked?: GetflyTaskLink; noteFilled?: boolean; note?: string }> {
   return withGetflyProjectsLocked([projectId], async () => {
-    const [task] = await sql<Pick<D.TaskRow, 'id' | 'name' | 'groupId' | 'phaseId' | 'parentTaskId'>[]>`
-      select id, name, group_id, phase_id, parent_task_id from tasks where id = ${taskId} and project_id = ${projectId}`;
+    const [task] = await sql<Pick<D.TaskRow, 'id' | 'name' | 'groupId' | 'phaseId' | 'parentTaskId' | 'note'>[]>`
+      select id, name, group_id, phase_id, parent_task_id, note from tasks where id = ${taskId} and project_id = ${projectId}`;
     if (!task) throw new GetflyError(404, { message: 'Không thấy việc trong dự án' });
     const [old] = await sql<{ getflyCode: string; getflyId: string | null; adopted: boolean }[]>`
       select getfly_code, getfly_id, adopted from getfly_links where project_id = ${projectId} and local_id = ${taskId}`;
@@ -630,7 +784,18 @@ export async function linkGetflyTask(projectId: string, taskId: string, ref: str
       on conflict (project_id, local_id) do update set parent_local = excluded.parent_local, getfly_code = excluded.getfly_code,
         getfly_id = excluded.getfly_id, hash = '', adopted = true, completed_at = null, synced_at = now()`;
     const replaced = oldLink && oldLink.id !== g.id && oldLink.code !== g.code ? oldLink : undefined;
-    return { getfly: { code: g.code, id: g.id, adopted: true }, ...(replaced ? { unlinked: replaced } : {}) };
+    // Ghi chú VNLab đang trống: điền mô tả trên Getfly (dùng bản vừa lật danh sách nếu còn, không thì đọc chi tiết).
+    // Lỗi đọc mô tả không làm hỏng việc gắn.
+    let filled: string | null = null;
+    if (!(task.note ?? '').trim()) {
+      try {
+        const cached = taskCache.get(String(g.id));
+        const html = cached && cached.until > Date.now() && typeof cached.task.task_description === 'string' ? cached.task.task_description
+          : (await getGetflyTask(g.code)).descriptionHtml;
+        filled = await fillEmptyNote(projectId, taskId, html);
+      } catch (err) { console.warn('[getfly] không lấy được mô tả khi gắn:', (err as Error).message); }
+    }
+    return { getfly: { code: g.code, id: g.id, adopted: true }, ...(replaced ? { unlinked: replaced } : {}), ...(filled ? { noteFilled: true, note: filled } : {}) };
   });
 }
 
@@ -657,15 +822,16 @@ export async function unsyncGetfly(projectId: string, onProgress: Progress = () 
     };
     const links = allLinks.filter(matches);
     await resolveLinkCodes(projectId, links);
-    const keepReason = await keepOnGetfly(allLinks, bundle.tasks);
+    const keepReason = await keepOnGetfly(allLinks);
     const depth = (l: Link) => (l.localId.startsWith('g:') ? 0 : !l.parentLocal || l.parentLocal.startsWith('g:') ? 1 : 2);
     let deleted = 0, unlinked = 0;
     const errors: string[] = [], warnings: string[] = [];
+    const removed = new Set<string>();
     let step = 0;
     onProgress(0, links.length);
     for (const l of links.sort((a, b) => depth(b) - depth(a))) {
       onProgress(++step, links.length);
-      const keep = keepReason(l);
+      const keep = keepReason(l, removed);
       if (keep) {
         // Không gọi Getfly: việc trên Getfly giữ nguyên, chỉ quên liên kết.
         warnings.push(`${l.getflyCode || l.getflyId}: giữ nguyên trên Getfly (${keep}), chỉ gỡ liên kết`);
@@ -674,6 +840,7 @@ export async function unsyncGetfly(projectId: string, onProgress: Progress = () 
         if (!l.getflyCode) { errors.push(`${l.getflyId ?? l.localId}: chưa tra được mã, giữ nguyên liên kết`); continue; }
         try { await gf('DELETE', '/tasks', { task_code: l.getflyCode }); }
         catch (err) { if (!/không tồn tại/i.test((err as Error).message)) { errors.push(`${l.getflyCode}: ${(err as Error).message}`); continue; } }
+        removed.add(l.localId);
         deleted++;
       }
       await sql`delete from getfly_links where project_id = ${projectId} and local_id = ${l.localId}`;

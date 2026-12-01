@@ -10,7 +10,7 @@ import { effectivePermissions, rolesOf } from './rbac.ts';
 import { parseSheetId, syncProject } from './sheets.ts';
 import { clearCalendar, parseCalendarId, syncCalendar } from './gcal.ts';
 import { sql } from './db.ts';
-import { findGetflyTask, getflyJob, getflyUsers, linkGetflyTask, startGetflyJob, waitGetflyJob, withGetflyProjectsLocked } from './getfly.ts';
+import { findGetflyTask, getGetflyTask, getflyJob, getflyUsers, linkGetflyTask, listGetflyTasks, pullGetflyDescription, startGetflyJob, waitGetflyJob, withGetflyProjectsLocked } from './getfly.ts';
 import { ALL_COLUMNS, normalizeColumns } from './plan-layout.ts';
 import type { PermissionKey } from './permissions.ts';
 
@@ -895,7 +895,7 @@ TOOLS.unsync_getfly = {
 
 TOOLS.sync_getfly = {
   title: 'Đồng bộ sang Getfly',
-  description: 'Đẩy việc của dự án sang Getfly CRM: tạo việc mới, sửa việc đã đổi (kể cả chuyển việc cha), xoá việc lá app đã tạo nếu việc đó đã xoá ở đây (`deleted`). KHÔNG BAO GIỜ xoá việc có sẵn (nhận theo tên), việc cha hay việc đang có việc con: chỉ gỡ liên kết (`unlinked`, báo trong warnings). Việc có việc cha (parentTask) nằm dưới việc cha trên Getfly. Không đồng bộ tiến độ hay trạng thái hoàn thành (API Getfly không cho). Task con chỉ ghi thành danh sách trong mô tả. Trước khi tạo việc mới, tìm việc cùng tên (bỏ số thứ tự đầu như "03. ") đã có trên Getfly, cùng người nhận, cùng dự án, ngày lệch không quá 45 ngày và chưa liên kết: chắc chắn thì nhận việc đó (gắn và ghi đè tên/ngày/cha/người nhận theo VNLab, đếm ở `adopted`), trùng nhiều việc thì bỏ qua và báo trong warnings để gắn tay. Như bấm nút "Đồng bộ Getfly".',
+  description: 'Đẩy việc của dự án sang Getfly CRM: tạo việc mới, sửa việc đã đổi (kể cả chuyển việc cha), xoá việc lá app đã tạo nếu việc đó đã xoá ở đây (`deleted`). KHÔNG BAO GIỜ xoá việc có sẵn (nhận theo tên), việc cha hay việc đang có việc con: chỉ gỡ liên kết (`unlinked`, báo trong warnings). Việc có việc cha (parentTask) nằm dưới việc cha trên Getfly. Không đồng bộ tiến độ hay trạng thái hoàn thành (API Getfly không cho). Task con chỉ ghi thành danh sách trong mô tả. Trước khi tạo việc mới, tìm việc cùng tên (bỏ số thứ tự đầu như "03. ") đã có trên Getfly, cùng người nhận, cùng dự án, ngày lệch không quá 45 ngày và chưa liên kết: chắc chắn thì nhận việc đó (gắn và ghi đè tên/ngày/cha/người nhận theo VNLab, giữ nguyên mô tả trên Getfly, đếm ở `adopted`; ghi chú VNLab đang trống thì tự điền mô tả Getfly, có ghi chú thì không đụng), trùng nhiều việc thì bỏ qua và báo trong warnings để gắn tay. Như bấm nút "Đồng bộ Getfly".',
   input: z.object({ ...projectRef }),
   write: true, destructive: false, perm: 'project.project.write',
   run: async (user, a: { projectId?: string; project?: string }) => {
@@ -907,13 +907,65 @@ TOOLS.sync_getfly = {
 
 TOOLS.link_getfly_task = {
   title: 'Gắn việc với Getfly',
-  description: 'Gắn tay việc với một việc có sẵn trên Getfly (link / id / mã); "" = bỏ gắn. Không xoá gì trên Getfly. Dùng khi sync_getfly báo "trùng tên … — gắn tay". Việc Getfly đã gắn với việc khác (ở bất kỳ dự án nào) hoặc là việc cha của dự án / nhóm thì bị từ chối. Việc gắn tay được coi là việc có sẵn: không bao giờ bị xoá trên Getfly; lần đồng bộ sau ghi tên / ngày / cha / người nhận theo Project lên việc đó.',
+  description: 'Gắn tay việc với một việc có sẵn trên Getfly (link / id / mã); "" = bỏ gắn. Không xoá gì trên Getfly. Dùng khi sync_getfly báo "trùng tên … — gắn tay". Việc Getfly đã gắn với việc khác (ở bất kỳ dự án nào) hoặc là việc cha của dự án / nhóm thì bị từ chối. Việc gắn tay được coi là việc có sẵn: không bao giờ bị xoá trên Getfly; lần đồng bộ sau ghi tên / ngày / cha / người nhận theo Project lên việc đó (mô tả người khác viết trên Getfly được giữ nguyên). Ghi chú VNLab đang trống thì tự điền mô tả của việc Getfly (`noteFilled`); có ghi chú thì không đụng — dùng pull_getfly_description nếu muốn lấy.',
   input: z.object({ ...projectRef, taskId: z.uuid().describe('Id việc (lấy từ get_project)'), ref: z.string().trim().max(500).describe('Link #/tasks/?task_id=…, id hoặc mã việc Getfly (VD CVI/2026-11/009123); "" = bỏ gắn') }),
   write: true, destructive: false, perm: 'project.task.write',
   run: async (user, a: { projectId?: string; project?: string; taskId: string; ref: string }) => {
     const p = await editableProject(user, a);
     const r = await linkGetflyTask(p.id, a.taskId, a.ref);
     return { project: p.name, taskId: a.taskId, ...r, note: r.getfly ? 'Đã gắn. Gọi sync_getfly để ghi giá trị của Project lên việc này.' : 'Đã bỏ gắn, việc trên Getfly giữ nguyên.' };
+  },
+};
+
+TOOLS.get_getfly_task = {
+  title: 'Xem việc trên Getfly',
+  description: 'CHỈ ĐỌC: chi tiết một việc trên Getfly CRM — mã (CVI/…), tên, mô tả (đã đổi sang chữ, giữ xuống dòng / danh sách; `description` là phần người viết, `vnlabBlock` là danh sách task con do app ghi), ngày bắt đầu / kết thúc, trạng thái, tiến độ, người nhận, người tạo, dự án Getfly, việc con. Truyền `ref` (link / id / mã việc Getfly) hoặc `taskId` (việc VNLab đã gắn Getfly). Không ghi gì.',
+  input: z.object({ ...projectRef, ref: z.string().trim().max(500).optional().describe('Link #/tasks/?task_id=…, id (VD 9230) hoặc mã việc Getfly (VD CVI/2026-12/009217)'), taskId: z.uuid().optional().describe('Hoặc id việc VNLab (lấy từ get_project) để xem việc Getfly đã gắn') }),
+  run: async (user, a: { projectId?: string; project?: string; ref?: string; taskId?: string }) => {
+    const p = await resolveProject(user, a);
+    let ref = a.ref?.trim() ?? '';
+    let vnlab: { taskId: string; name: string; note: string } | undefined;
+    if (a.taskId) {
+      const [t] = await sql<{ id: string; name: string; note: string; getflyCode: string | null; getflyId: string | null }[]>`
+        select t.id, t.name, t.note, l.getfly_code, l.getfly_id from tasks t
+        left join getfly_links l on l.project_id = t.project_id and l.local_id = t.id::text
+        where t.id = ${a.taskId} and t.project_id = ${p.id}`;
+      if (!t) throw new ToolError('Không thấy việc trong dự án');
+      if (!t.getflyCode && t.getflyId == null) throw new ToolError(`Việc "${t.name}" chưa gắn với việc Getfly`);
+      ref ||= t.getflyCode || String(t.getflyId);
+      vnlab = { taskId: t.id, name: t.name, note: t.note };
+    }
+    if (!ref) throw new ToolError('Cần ref (link / id / mã việc Getfly) hoặc taskId');
+    const { descriptionHtml: _html, ...task } = await getGetflyTask(ref);
+    return { project: p.name, getfly: task, ...(vnlab ? { vnlab } : {}) };
+  },
+};
+
+TOOLS.list_getfly_tasks = {
+  title: 'Việc Getfly của dự án',
+  description: 'CHỈ ĐỌC: các việc trên Getfly liên quan dự án — việc cha của từng nhóm (kind "group-parent") và việc đã gắn (kind "task", kèm taskId / tên VNLab, adopted = việc có sẵn, noteEmpty) — với tên, mô tả (chữ, đã bỏ danh sách task con do app ghi), ngày, trạng thái trên Getfly. Lọc theo nhóm bằng `group`. Không ghi gì.',
+  input: z.object({ ...projectRef, group: z.string().trim().max(160).optional().describe('Tên nhóm việc để lọc (bỏ trống = cả dự án)') }),
+  run: async (user, a: { projectId?: string; project?: string; group?: string }) => {
+    const p = await resolveProject(user, a);
+    let groupId: string | undefined;
+    if (a.group) {
+      const g = await D.findGroup(p.id, a.group);
+      if (!g) throw new ToolError(`Không có nhóm "${a.group}" trong ${p.name}`);
+      groupId = g.id;
+    }
+    return { project: p.name, tasks: await listGetflyTasks(p.id, groupId) };
+  },
+};
+
+TOOLS.pull_getfly_description = {
+  title: 'Lấy mô tả từ Getfly',
+  description: 'Lấy mô tả của việc Getfly đã gắn (do người tạo việc trên Getfly viết, bỏ danh sách task con do app ghi) vào ghi chú của việc VNLab. mode "append" (mặc định): ghi chú trống thì điền; đã có phần lấy từ Getfly thì thay đúng phần đó; còn lại thêm phía dưới dòng "— Mô tả trên Getfly —", không xoá ghi chú đang có. mode "replace": thay cả ghi chú — chỉ dùng khi người dùng nói rõ. KHÔNG ghi gì lên Getfly; phần này cũng không bị gửi ngược lên Getfly khi đồng bộ.',
+  input: z.object({ ...projectRef, taskId: z.uuid().describe('Id việc VNLab đã gắn Getfly (lấy từ get_project)'), mode: z.enum(['append', 'replace']).optional().describe('append (mặc định) hoặc replace') }),
+  write: true, destructive: false, perm: 'project.task.write',
+  run: async (user, a: { projectId?: string; project?: string; taskId: string; mode?: 'append' | 'replace' }) => {
+    const p = await editableProject(user, a);
+    const r = await pullGetflyDescription(p.id, a.taskId, a.mode ?? 'append', user.id);
+    return { project: p.name, taskId: a.taskId, ...r };
   },
 };
 
@@ -963,6 +1015,7 @@ function describeTool(name: string, a: Record<string, unknown> | null): string {
     case 'sync_getfly': return 'Đồng bộ Getfly';
     case 'unsync_getfly': return 'Gỡ khỏi Getfly';
     case 'link_getfly_task': return typeof a?.ref === 'string' && !a.ref.trim() ? 'Bỏ gắn việc Getfly' : 'Gắn việc Getfly';
+    case 'pull_getfly_description': return 'Lấy mô tả từ Getfly vào ghi chú';
     case 'delete_project': return 'Xoá dự án';
     case 'set_member': return `Mời / đổi quyền ${typeof a?.email === 'string' ? a.email : ''}`.trim();
     case 'remove_member': return `Gỡ thành viên ${typeof a?.email === 'string' ? a.email : ''}`.trim();

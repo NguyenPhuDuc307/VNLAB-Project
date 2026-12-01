@@ -23,8 +23,17 @@ async function fakeGetfly() {
     if (limitedMethod === req.method) { limitedMethod = null; res.setHeader('retry-after', '1'); return json({ message: 'Too many requests performed' }, 429); }
     if (req.headers['x-api-key'] !== 'khoa-getfly') return json({ message: 'Unauthorized' }, 401);
     if (url.pathname === '/api/v3/users') return json([{ id: '25', name: 'Nguyễn Phú Đức', email: 'ducnp@acs.vn', dept_name: 'R&D' }, { id: '4', name: 'Nguyễn Công Quyết', email: 'q@acs.vn', dept_name: 'R&D' }]);
+    // Chi tiết: chỉ nhận task_code (như Getfly thật), trả { task_info, task_childs, accounts }.
+    if (url.pathname === '/api/v3/tasks/detail' && req.method === 'GET') {
+      const code = url.searchParams.get('task_code');
+      if (!code) return json({ message: 'Mã công việc không hợp lệ' }, 400);
+      const t = [...tasks.values()].find((x) => x.task_code === code);
+      if (!t) return json({ message: 'Công việc không tồn tại' }, 400);
+      const childs = [...tasks.values()].filter((x) => String(x.task_parent ?? '') === String(t.task_id)).map((x) => ({ task_id: x.task_id, task_name: x.task_name, task_parent: String(x.task_parent), task_status: x.task_status, name_status: 'Đang tiến hành', task_progress: '0', receiver_name: '' }));
+      return json({ task_info: { ...t, name_status: t.task_status === '6' ? 'Đã hoàn thành' : 'Đang tiến hành', creator_name: t.task_creator === '4' ? 'Nguyễn Công Quyết' : '' }, task_childs: childs, accounts: [] });
+    }
     if (url.pathname === '/api/v3/tasks' && req.method === 'GET') {
-      const all = [...tasks.values()].sort((a, b) => Number(b.task_id) - Number(a.task_id));
+      const all = [...tasks.values()].filter((x) => !x.hiddenFromList).sort((a, b) => Number(b.task_id) - Number(a.task_id));
       const limit = Number(url.searchParams.get('limit') ?? 10), page = Number(url.searchParams.get('page') ?? 1);
       return json({ data: all.slice((page - 1) * limit, page * limit), total_record: all.length, total_page: Math.ceil(all.length / limit), current_page: page });
     }
@@ -200,12 +209,13 @@ test('Getfly: cha riêng theo nhóm, bỏ qua mục chưa gắn, giữ liên k�
     const hidden = await run(`/projects/${p.id}/getfly/sync`);
     assert.deepEqual([hidden.updated, hidden.errors], [1, []]);
     assert.equal(gf.tasks.get(Number(parent.task_id)).task_description, '<p>Nội dung nhập tay trên Getfly</p>');
-    // Gỡ khỏi Getfly: xoá task con cũ (lá, app tạo); việc chính đang là cha của nó -> chỉ gỡ liên kết.
+    // Gỡ khỏi Getfly: xoá task con cũ (lá, app tạo) trước; việc chính hết việc con trên Getfly -> thành lá, xoá theo.
     const un = await run(`/projects/${p.id}/getfly/unsync`);
-    assert.deepEqual([un.deleted, un.unlinked, un.errors], [1, 1, []]);
+    assert.deepEqual([un.deleted, un.unlinked, un.errors], [2, 0, []]);
     assert.ok(gf.tasks.has(8689) && gf.tasks.has(9001) && !gf.tasks.has(9900));
-    assert.ok([...gf.tasks.values()].some((x) => x.task_name === 'Màn hình giao hàng (bản 2)'));
-    assert.ok(un.warnings.some((w: string) => /giữ nguyên trên Getfly \(đang là việc cha\)/.test(w)));
+    assert.ok(![...gf.tasks.values()].some((x) => x.task_name === 'Màn hình giao hàng (bản 2)'));
+    const deletes = gf.calls.filter((c) => c.method === 'DELETE').map((c) => c.body.task_code);
+    assert.ok(deletes.indexOf('CVI/LEGACY/SUB') < deletes.indexOf(parent.task_code)); // con trước cha
     assert.equal((await mem.db.query(`select count(*)::int as n from getfly_links where project_id = $1`, [p.id]) as any).rows[0].n, 0);
     // Không bao giờ xoá việc cha 8689 / việc có sẵn 9001.
     assert.ok(!gf.calls.some((c) => c.method === 'DELETE' && ['CVI/2026-11/008676', 'CVI/X/1'].includes(c.body?.task_code)));
@@ -625,4 +635,195 @@ test('Mã Getfly gắn tay: link / id / mã, chặn trùng & việc cha, bỏ g�
     // Công cụ MCP có mặt.
     assert.ok((await R('GET', '/mcp/tools')).body.tools.some((t: any) => t.name === 'link_getfly_task'));
   } finally { await srv.stop(); await mem.close(); gf.close(); }
+});
+
+test('Gỡ nhóm khỏi Getfly: việc cha app tạo hết con thì xoá theo, còn con có sẵn thì giữ; nhận lại việc app tạo vẫn xoá được', { timeout: 90_000 }, async () => {
+  const gf = await fakeGetfly(), mem = await memoryDb();
+  const srv = await startServer({ PROJECT_DATABASE_URL: mem.url, PROJECT_DEV_LOGIN: '1', GETFLY_BASE_URL: gf.base, GETFLY_API_KEY: 'khoa-getfly' });
+  try {
+    const login = await fetch(`${srv.base}/api/auth/dev-login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ungroup@x.vn', name: 'Ungroup' }) });
+    const session = cookieOf(login, 'prj_session');
+    const R = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(`${srv.base}/api${path}`, { method, headers: { cookie: `prj_session=${session}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: r.status, body: await r.json().catch(() => null) as any };
+    };
+    const run = async (pid: string, kind: 'sync' | 'unsync', scope: unknown = {}) => {
+      assert.equal((await R('POST', `/projects/${pid}/getfly/${kind}`, scope)).status, 202);
+      for (let i = 0; i < 300; i++) {
+        const j = (await R('GET', `/projects/${pid}/getfly/job`)).body;
+        if (j.status !== 'running') { assert.equal(j.status, 'done', JSON.stringify(j)); return j.result; }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw Error('Job chưa xong');
+    };
+    const remote = (name: string) => [...gf.tasks.values()].filter((t) => t.task_name === name);
+    const p = (await R('POST', '/projects', { name: 'Gỡ nhóm' })).body;
+    await R('PATCH', `/projects/${p.id}/getfly`, { creatorId: '25' });
+    // Nhóm giống "AMMS Hoàn thiện Full luồng giao hàng": 01 / 02 (cha của 2 việc) / 03 dưới việc cha của nhóm.
+    const g = (await R('POST', `/projects/${p.id}/groups`, { name: 'Luồng giao hàng', getflyParent: '8689' })).body;
+    const other = (await R('POST', `/projects/${p.id}/groups`, { name: 'Nhóm khác', getflyParent: '9001' })).body;
+    const T = async (body: Record<string, unknown>) => (await R('POST', `/projects/${p.id}/tasks`, { startDate: '2026-12-05', endDate: '2026-12-12', ...body })).body;
+    await T({ groupId: g.id, name: '01. Tiếp nhận yêu cầu' });
+    const lt = await T({ groupId: g.id, name: '02. Lập trình', endDate: '2026-12-31' });
+    await T({ groupId: g.id, name: 'Xử lý giao không thành công', parentTaskId: lt.id });
+    await T({ groupId: g.id, name: 'App tài xế Flutter', parentTaskId: lt.id, startDate: '2026-12-14', endDate: '2026-12-30' });
+    await T({ groupId: g.id, name: '03. Review', startDate: '2026-12-31', endDate: '2026-12-31' });
+    await T({ groupId: other.id, name: 'Việc nhóm khác' });
+    const s1 = await run(p.id, 'sync');
+    assert.deepEqual([s1.created, s1.errors], [6, []]);
+
+    // Mất liên kết của việc app tạo (gỡ giữ cha, gộp dự án…) rồi đồng bộ nhận lại theo tên: vẫn là "app tạo".
+    await mem.db.query(`delete from getfly_links where project_id = $1 and local_id = $2`, [p.id, lt.id]);
+    const s2 = await run(p.id, 'sync', { groupId: g.id });
+    assert.deepEqual([s2.created, s2.adopted, s2.errors], [0, 1, []]);
+    assert.ok(s2.warnings.some((w: string) => /Nhận lại việc app đã tạo/.test(w)));
+    assert.equal((await mem.db.query(`select adopted from getfly_links where project_id = $1 and local_id = $2`, [p.id, lt.id]) as any).rows[0].adopted, false);
+
+    // Gỡ nhóm: con xoá trước, "02. Lập trình" hết con trên Getfly -> xoá; việc cha của nhóm (8689) và nhóm khác giữ nguyên.
+    const un = await run(p.id, 'unsync', { groupId: g.id });
+    assert.deepEqual([un.deleted, un.unlinked, un.errors], [5, 0, []]);
+    for (const name of ['01. Tiếp nhận yêu cầu', '02. Lập trình', 'Xử lý giao không thành công', 'App tài xế Flutter', '03. Review']) assert.equal(remote(name).length, 0, name);
+    assert.ok(gf.tasks.has(8689) && gf.tasks.has(9001) && remote('Việc nhóm khác').length === 1);
+    assert.ok(!gf.calls.some((c) => c.method === 'DELETE' && c.body.task_code === 'CVI/2026-11/008676'));
+
+    // Việc con có sẵn trên Getfly (người dùng tự tạo) được giữ -> việc cha của nó cũng giữ, chỉ gỡ liên kết.
+    const s3 = await run(p.id, 'sync', { groupId: g.id });
+    assert.deepEqual([s3.created, s3.errors], [5, []]);
+    const child = (await R('GET', `/projects/${p.id}`)).body.tasks.find((t: any) => t.name === 'Xử lý giao không thành công');
+    await mem.db.query(`update getfly_links set adopted = true where project_id = $1 and local_id = $2`, [p.id, child.id]);
+    const un2 = await run(p.id, 'unsync', { groupId: g.id });
+    assert.deepEqual([un2.deleted, un2.unlinked, un2.errors], [3, 2, []]);
+    assert.equal(remote('02. Lập trình').length, 1);
+    assert.equal(remote('Xử lý giao không thành công').length, 1);
+    assert.ok(un2.warnings.some((w: string) => /đang là việc cha/.test(w)));
+  } finally { await srv.stop(); await mem.close(); gf.close(); }
+});
+
+test('Đọc việc Getfly + lấy mô tả vào ghi chú: chỉ đọc Getfly, tự điền khi ghi chú trống, không ghi đè, không gửi ngược', { timeout: 90_000 }, async () => {
+  const gf = await fakeGetfly(), mem = await memoryDb();
+  const srv = await startServer({ PROJECT_DATABASE_URL: mem.url, PROJECT_DEV_LOGIN: '1', GETFLY_BASE_URL: gf.base, GETFLY_API_KEY: 'khoa-getfly' });
+  try {
+    const login = await fetch(`${srv.base}/api/auth/dev-login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'desc@x.vn', name: 'Desc', roles: ['project:user'] }) });
+    const session = cookieOf(login, 'prj_session');
+    const R = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(`${srv.base}/api${path}`, { method, headers: { cookie: `prj_session=${session}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: r.status, body: await r.json().catch(() => null) as any };
+    };
+    const token = (await R('POST', '/tokens', { name: 'AI' })).body.token as string;
+    let rid = 0;
+    const call = async (name: string, args: unknown, expectError = false) => {
+      const r = await fetch(`${srv.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rid, method: 'tools/call', params: { name, arguments: args } }) });
+      const res = ((await r.json()) as any).result;
+      assert.equal(!!res.isError, expectError, JSON.stringify(res));
+      return expectError ? res.content[0].text as string : JSON.parse(res.content[0].text);
+    };
+    const sync = async (pid: string) => {
+      assert.equal((await R('POST', `/projects/${pid}/getfly/sync`, {})).status, 202);
+      for (let i = 0; i < 300; i++) {
+        const j = (await R('GET', `/projects/${pid}/getfly/job`)).body;
+        if (j.status !== 'running') { assert.equal(j.status, 'done', JSON.stringify(j)); return j.result; }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw Error('Job chưa xong');
+    };
+    const PM = '<p>Ho&agrave;n thiện luồng giao h&agrave;ng, TMS<br />Phối hợp anh Vĩnh</p><ul><li>B&atilde;i chờ</li><li>C&acirc;n</li></ul>';
+    const hand = (id: number, name: string, start: string, description: string) => gf.tasks.set(id, {
+      task_id: String(id), task_code: `CVI/2026-12/00${id}`, task_name: name, project_id: '1', project_name: 'R&D', task_status: '11', task_creator: '4',
+      task_receiver: '25', task_start_date: `${start} 08:00:00`, task_end_date: `${start} 17:30:00`, task_description: description,
+    });
+    hand(9229, 'Cha nhóm', '2026-12-01', '<p>Việc cha</p>');
+    hand(9230, 'AMMS Hoàn thiện Full luồng giao hàng', '2026-12-05', `${PM}<!-- vnlab-project:subtasks:start --><ol><li>Task con cũ</li></ol><!-- vnlab-project:subtasks:end -->`);
+    hand(9231, 'Việc có sẵn khác', '2026-12-08', '<p>Mô tả của PM cho 9231</p>');
+    hand(9232, 'Việc chỉ có khối app', '2026-12-07', '<!-- vnlab-project:subtasks:start --><ol><li>X</li></ol><!-- vnlab-project:subtasks:end -->');
+    hand(9240, 'Nhận theo tên trống', '2026-12-10', '<p>PM: mô tả nhận theo tên</p>');
+    hand(9241, 'Nhận theo tên có ghi chú', '2026-12-11', '<p>PM: không được đè</p>');
+    const p = (await R('POST', '/projects', { name: 'Mô tả Getfly' })).body;
+    await R('PATCH', `/projects/${p.id}/getfly`, { creatorId: '25', users: { 'Đức': '25' } });
+    const grp = (await R('POST', `/projects/${p.id}/groups`, { name: 'Giao hàng', getflyParent: '9229' })).body;
+    const add = async (name: string, startDate: string, extra = {}) => (await R('POST', `/projects/${p.id}/tasks`, { groupId: grp.id, name, assignee: 'Đức', startDate, endDate: startDate, ...extra })).body;
+    const a = await add('Luồng giao hàng', '2026-12-05');
+    const b = await add('Việc B', '2026-12-08', { note: 'Ghi chú của tôi' });
+    const c = await add('Việc C', '2026-12-07');
+    const writes = () => gf.calls.filter((x) => x.method !== 'GET').length;
+
+    // Đọc (MCP, chỉ đọc): theo id / mã; mô tả đổi sang chữ, bỏ khối app.
+    const before = writes();
+    const g = await call('get_getfly_task', { projectId: p.id, ref: '9230' });
+    assert.equal(g.getfly.code, 'CVI/2026-12/009230');
+    assert.equal(g.getfly.name, 'AMMS Hoàn thiện Full luồng giao hàng');
+    assert.equal(g.getfly.description, 'Hoàn thiện luồng giao hàng, TMS\nPhối hợp anh Vĩnh\n\n- Bãi chờ\n- Cân');
+    assert.equal(g.getfly.vnlabBlock, '1. Task con cũ');
+    assert.deepEqual([g.getfly.creator.name, g.getfly.statusName, g.getfly.startDate], ['Nguyễn Công Quyết', 'Đang tiến hành', '2026-12-05 08:00:00']);
+    assert.equal(g.getfly.descriptionHtml, undefined);
+    assert.equal((await call('get_getfly_task', { projectId: p.id, ref: 'CVI/2026-12/009231' })).getfly.description, 'Mô tả của PM cho 9231');
+    assert.match(await call('get_getfly_task', { projectId: p.id, ref: 'CVI/2026-12/999999' }, true), /Không thấy việc Getfly/);
+    assert.match(await call('get_getfly_task', { projectId: p.id, taskId: a.id }, true), /chưa gắn/);
+    // Id của việc cha nhóm (projects.getfly_groups) tra được mã dù việc không có trong danh sách /tasks.
+    gf.tasks.get(9229).hiddenFromList = true;
+    const listScans = () => gf.calls.filter((x) => x.method === 'GET' && x.path === '/api/v3/tasks').length;
+    const scans0 = listScans();
+    assert.equal((await call('get_getfly_task', { projectId: p.id, ref: '9229' })).getfly.description, 'Việc cha');
+    assert.equal(listScans(), scans0);
+    delete gf.tasks.get(9229).hiddenFromList;
+
+    // Gắn tay: ghi chú trống -> tự điền mô tả; có ghi chú -> không đụng.
+    const la = await R('PUT', `/projects/${p.id}/tasks/${a.id}/getfly-link`, { ref: '9230' });
+    assert.equal(la.status, 200, JSON.stringify(la.body));
+    assert.equal(la.body.noteFilled, true);
+    const noteA = (await R('GET', `/projects/${p.id}`)).body.tasks.find((t: any) => t.id === a.id).note;
+    assert.equal(noteA, '— Mô tả trên Getfly —\nHoàn thiện luồng giao hàng, TMS\nPhối hợp anh Vĩnh\n\n- Bãi chờ\n- Cân\n— Hết mô tả Getfly —');
+    const lb = await R('PUT', `/projects/${p.id}/tasks/${b.id}/getfly-link`, { ref: '9231' });
+    assert.equal(lb.body.noteFilled, undefined);
+    const lc = await R('PUT', `/projects/${p.id}/tasks/${c.id}/getfly-link`, { ref: '9232' });
+    assert.equal(lc.body.noteFilled, undefined); // chỉ có khối app -> không có gì để lấy
+    const noteOf = async (id: string) => (await R('GET', `/projects/${p.id}`)).body.tasks.find((t: any) => t.id === id).note as string;
+    assert.equal(await noteOf(b.id), 'Ghi chú của tôi');
+    assert.equal(await noteOf(c.id), '');
+    // Đọc theo taskId + REST cho nút "Lấy mô tả từ Getfly".
+    const byTask = await call('get_getfly_task', { projectId: p.id, taskId: b.id });
+    assert.deepEqual([byTask.getfly.code, byTask.vnlab.note], ['CVI/2026-12/009231', 'Ghi chú của tôi']);
+    assert.equal((await R('GET', `/projects/${p.id}/tasks/${b.id}/getfly-task`)).body.description, 'Mô tả của PM cho 9231');
+    assert.equal((await R('GET', `/projects/${p.id}/tasks/${grp.id}/getfly-task`)).status, 404);
+
+    // Lấy mô tả chủ động: append giữ ghi chú, lấy lại không nhân đôi, replace thay cả ghi chú.
+    const p1 = await call('pull_getfly_description', { projectId: p.id, taskId: b.id });
+    assert.equal(p1.changed, true);
+    assert.equal(await noteOf(b.id), 'Ghi chú của tôi\n\n— Mô tả trên Getfly —\nMô tả của PM cho 9231\n— Hết mô tả Getfly —');
+    gf.tasks.get(9231).task_description = '<p>PM sửa lại</p>';
+    assert.equal((await call('pull_getfly_description', { projectId: p.id, taskId: b.id })).changed, true);
+    assert.equal(await noteOf(b.id), 'Ghi chú của tôi\n\n— Mô tả trên Getfly —\nPM sửa lại\n— Hết mô tả Getfly —');
+    assert.equal((await call('pull_getfly_description', { projectId: p.id, taskId: b.id })).changed, false);
+    assert.equal((await call('pull_getfly_description', { projectId: p.id, taskId: c.id })).changed, false);
+    await call('pull_getfly_description', { projectId: p.id, taskId: b.id, mode: 'replace' });
+    assert.equal(await noteOf(b.id), '— Mô tả trên Getfly —\nPM sửa lại\n— Hết mô tả Getfly —');
+    // Danh sách việc Getfly của dự án (chỉ đọc).
+    const list = await call('list_getfly_tasks', { projectId: p.id });
+    assert.deepEqual(list.tasks.map((t: any) => [t.kind, t.code, t.description]).sort(), [
+      ['group-parent', 'CVI/2026-12/009229', 'Việc cha'],
+      ['task', 'CVI/2026-12/009230', 'Hoàn thiện luồng giao hàng, TMS\nPhối hợp anh Vĩnh\n\n- Bãi chờ\n- Cân'],
+      ['task', 'CVI/2026-12/009231', 'PM sửa lại'],
+      ['task', 'CVI/2026-12/009232', ''],
+    ]);
+    assert.equal(writes(), before, 'đọc / lấy mô tả không được ghi gì lên Getfly');
+
+    // Đồng bộ: tích "Gửi ghi chú lên Getfly" vẫn không gửi ngược phần lấy từ Getfly; mô tả PM giữ nguyên, không nhân đôi.
+    await R('PATCH', `/projects/${p.id}/tasks/${a.id}`, { getflyNote: true, note: `Việc nội bộ\n\n${noteA}` });
+    // Nhận theo tên: ghi chú trống thì điền, có ghi chú thì không đè.
+    const d = await add('Nhận theo tên trống', '2026-12-10');
+    const e = await add('Nhận theo tên có ghi chú', '2026-12-11', { note: 'Của tôi' });
+    const s1 = await sync(p.id);
+    assert.deepEqual([s1.adopted, s1.created, s1.errors], [2, 0, []]);
+    assert.ok(s1.warnings.some((w: string) => /Lấy mô tả Getfly CVI\/2026-12\/009240 vào ghi chú/.test(w)), JSON.stringify(s1.warnings));
+    assert.equal(await noteOf(d.id), '— Mô tả trên Getfly —\nPM: mô tả nhận theo tên\n— Hết mô tả Getfly —');
+    assert.equal(await noteOf(e.id), 'Của tôi');
+    const descA = gf.tasks.get(9230).task_description as string;
+    assert.equal(descA.split('Phối hợp anh Vĩnh').length, 2, descA); // mô tả PM đúng một lần
+    assert.match(descA, /^<p>Ho&agrave;n thiện/);
+    assert.match(descA, /<!-- vnlab-project:subtasks:start --><p>Việc nội bộ<\/p><!-- vnlab-project:subtasks:end -->$/);
+    assert.equal(gf.tasks.get(9240).task_description, '<p>PM: mô tả nhận theo tên</p>');
+    assert.equal(gf.tasks.get(9241).task_description, '<p>PM: không được đè</p>');
+    for (const x of gf.calls.filter((y) => y.method === 'PUT')) assert.ok(!/Mô tả trên Getfly|PM: mô tả nhận theo tên/.test(JSON.stringify(x.body)), JSON.stringify(x.body));
+  } finally {
+    await srv.stop(); await mem.close(); gf.close();
+  }
 });

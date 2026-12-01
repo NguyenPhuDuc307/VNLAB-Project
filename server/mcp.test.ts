@@ -49,6 +49,11 @@ test('MCP: token vpj_ ở Cài đặt, công cụ dùng chung tầng dữ liệu
     const listed = (await rpc(token, 'tools/list', {})).body.result;
     const byName = Object.fromEntries(listed.tools.map((t: { name: string }) => [t.name, t]));
     for (const n of ['list_projects', 'get_project', 'get_overview', 'find_tasks', 'create_project', 'create_group', 'create_task', 'create_tasks', 'update_task', 'delete_task', 'sort_tasks', 'delete_group', 'update_project', 'delete_project', 'set_member', 'remove_member', 'update_group', 'reorder_groups', 'move_task', 'rebaseline_task', 'get_task_history', 'set_google_sheet', 'get_export_link', 'create_scope', 'update_scope', 'delete_scope', 'reorder_scopes', 'get_ai_context', 'set_ai_context']) assert.ok(byName[n], n);
+    // Getfly: công cụ đọc phải có trong tools/list (chỉ đọc), lấy mô tả là ghi.
+    for (const n of ['get_getfly_task', 'list_getfly_tasks', 'pull_getfly_description', 'link_getfly_task', 'sync_getfly', 'get_getfly_users']) assert.ok(byName[n], n);
+    assert.equal(byName.get_getfly_task.annotations.readOnlyHint, true);
+    assert.equal(byName.list_getfly_tasks.annotations.readOnlyHint, true);
+    assert.equal(byName.pull_getfly_description.annotations.destructiveHint, false);
     assert.equal(byName.list_projects.annotations.readOnlyHint, true);
     assert.equal(byName.create_task.annotations.destructiveHint, false);
     assert.equal(byName.delete_task.annotations.destructiveHint, true);

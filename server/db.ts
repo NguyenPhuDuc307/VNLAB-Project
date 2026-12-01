@@ -309,6 +309,26 @@ const MIGRATIONS: string[] = [
   `,
   // 23: quyền theo dự án / danh sách dự án lọc thành viên bằng lower(email) — index theo biểu thức đó (index email cũ không dùng được).
   `create index if not exists project_members_lower_email on project_members (lower(email));`,
+  // 24: dấu "app tạo" bền vững theo id việc Getfly — trước đây chỉ nằm ở getfly_links.adopted, nên khi liên kết bị gỡ
+  //     (gỡ khỏi Getfly giữ việc cha, gộp dự án…) rồi đồng bộ nhận lại theo tên, việc app tạo bị coi là "có sẵn" và không
+  //     bao giờ xoá được nữa. Ghi nhận: mọi liên kết không phải nhận có sẵn + các việc AMMS app đã tạo nhưng mất dấu
+  //     (tra trên Getfly 01/12/2026: người tạo = người tạo của app, nằm giữa các lượt tạo của app): 9187 Xếp lót tự động,
+  //     9188 Cập nhật tồn Bravo, 9201 Xử lý giao không thành công, 9239 / 9242 / 9245 "02. Lập trình" (3 nhóm tháng 12).
+  `
+  create table getfly_created (
+    getfly_id bigint primary key,
+    project_id uuid,
+    created_at timestamptz not null default now()
+  );
+  insert into getfly_created (getfly_id, project_id)
+    select getfly_id, project_id from getfly_links where not adopted and getfly_id is not null
+    on conflict do nothing;
+  insert into getfly_created (getfly_id, project_id)
+    select v, 'ed9e4fda-856b-48eb-8227-664d01f7502d'::uuid from unnest(array[9187, 9188, 9201, 9239, 9242, 9245]::bigint[]) v
+    where exists (select 1 from projects where id = 'ed9e4fda-856b-48eb-8227-664d01f7502d')
+    on conflict do nothing;
+  update getfly_links set adopted = false where adopted and getfly_id in (select getfly_id from getfly_created);
+  `,
 ];
 
 export async function migrate() {

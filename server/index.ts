@@ -23,7 +23,7 @@ import { ALL_COLUMNS, buildPlanLayout, isColKey, normalizeColumns } from './plan
 import { parseSheetId, sheetStatus, startAutoSync, syncProject } from './sheets.ts';
 import { clearCalendar, parseCalendarId, startCalendarAutoSync, syncCalendar } from './gcal.ts';
 import { GoogleError } from './google.ts';
-import { findGetflyTask, getflyJob, getflyLinkCount, getflyStatus, getflyUsers, getflyWebOrigin, linkGetflyTask, markDone, pendingDone, startGetflyJob } from './getfly.ts';
+import { findGetflyTask, getGetflyTask, getflyJob, getflyLinkCount, getflyStatus, getflyUsers, getflyWebOrigin, linkGetflyTask, markDone, pendingDone, startGetflyJob } from './getfly.ts';
 import { renderXlsx } from './xlsx.ts';
 import { buildKpiDraft } from './kpi.ts';
 import type { PermissionKey, ProjectRole } from './permissions.ts';
@@ -513,6 +513,14 @@ auth.put('/projects/:id/tasks/:tid/getfly-link', requirePermission('project.task
   D.editable(p);
   const b = await body(c, z.object({ ref: z.string().trim().max(500) }));
   return c.json(await linkGetflyTask(p.id, param(c, 'tid'), b.ref));
+});
+/** Chi tiết việc Getfly đã gắn với việc (CHỈ ĐỌC) — nút "Lấy mô tả từ Getfly" trong bảng sửa việc dùng `description`. */
+auth.get('/projects/:id/tasks/:tid/getfly-task', async (c) => {
+  const p = await D.projectOf(c.get('user'), param(c));
+  const [l] = await sql<{ getflyCode: string; getflyId: string | null }[]>`select getfly_code, getfly_id from getfly_links where project_id = ${p.id} and local_id = ${param(c, 'tid')}`;
+  if (!l || (!l.getflyCode && l.getflyId == null)) throw new HTTPException(404, { message: 'Việc chưa gắn với việc Getfly' });
+  const { descriptionHtml: _html, ...task } = await getGetflyTask(l.getflyCode || String(l.getflyId));
+  return c.json(task);
 });
 auth.get('/projects/:id/getfly', async (c) => {
   const p = await D.projectOf(c.get('user'), param(c));
