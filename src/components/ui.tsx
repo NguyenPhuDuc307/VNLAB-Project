@@ -20,7 +20,7 @@ export function Button({ variant = 'primary', size = 'md', block, className, ...
       {...rest}
       className={cx(
         // Viên thuốc như nút VNLab Home: màu phẳng, không gradient, không bóng phát sáng.
-        'inline-flex shrink-0 items-center justify-center gap-2 rounded-full font-semibold transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none select-none whitespace-nowrap [&_svg]:shrink-0',
+        'inline-flex items-center justify-center gap-2 rounded-full font-semibold transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none select-none whitespace-nowrap [&_svg]:shrink-0',
         size === 'sm' && 'h-8 px-3 text-[13px]',
         size === 'md' && 'h-10 px-4 text-sm',
         size === 'lg' && 'h-12 px-6 text-[15px]',
@@ -28,7 +28,8 @@ export function Button({ variant = 'primary', size = 'md', block, className, ...
         variant === 'secondary' && 'bg-fill text-ink hover:bg-fill-2',
         variant === 'ghost' && 'text-ink-2 hover:bg-fill',
         variant === 'danger' && 'bg-danger-soft text-danger hover:brightness-95',
-        block && 'w-full',
+        // block: được co (không shrink-0) để hai nút w-full cạnh nhau chia đều thay vì tràn khung.
+        block ? 'w-full min-w-0' : 'shrink-0',
         className,
       )}
     />
