@@ -91,10 +91,15 @@ function planRequests(sheetId: number, layout: Layout, existingRules: number, lo
   for (const [r, h] of Object.entries(layout.rowHeights)) {
     reqs.push({ updateDimensionProperties: { range: { sheetId, dimension: 'ROWS', startIndex: Number(r) - 1, endIndex: Number(r) }, properties: { pixelSize: Math.round(h * 1.33) }, fields: 'pixelSize' } });
   }
+  // Cụm ngoài (khối việc con, depth 1, mở) thêm trước; cụm checklist bên trong thêm sau để Sheets tự nâng depth lên 2.
+  for (const group of layout.childTaskRowGroups) {
+    const range = { sheetId, dimension: 'ROWS', startIndex: group.r1 - 1, endIndex: group.r2 };
+    reqs.push({ addDimensionGroup: { range } });
+  }
   for (const group of layout.subtaskRowGroups) {
     const range = { sheetId, dimension: 'ROWS', startIndex: group.r1 - 1, endIndex: group.r2 };
     reqs.push({ addDimensionGroup: { range } });
-    reqs.push({ updateDimensionGroup: { dimensionGroup: { range, depth: 1, collapsed: collapseSubtasks }, fields: 'collapsed' } });
+    reqs.push({ updateDimensionGroup: { dimensionGroup: { range, depth: group.depth, collapsed: collapseSubtasks }, fields: 'collapsed' } });
   }
   const g = layout.grid;
   if (g) {

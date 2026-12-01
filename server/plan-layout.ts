@@ -21,8 +21,11 @@ export type Layout = {
   /** Độ rộng cột tính bằng ký tự (Excel). */
   colWidths: Record<number, number>;
   rowHeights: Record<number, number>;
-  /** Các cụm hàng task con (1-based, hai đầu bao gồm), để Sheets thu gọn dưới việc cha. */
-  subtaskRowGroups: { r1: number; r2: number }[];
+  /** Các cụm hàng checklist task con (1-based, hai đầu bao gồm), để Sheets thu gọn dưới việc cha.
+   *  depth 1 = dưới việc cấp cao nhất, depth 2 = dưới một việc con (nằm trong cụm childTaskRowGroups). */
+  subtaskRowGroups: { r1: number; r2: number; depth: number }[];
+  /** Các cụm hàng việc con (kèm checklist của chúng) dưới việc cha, depth 1, mặc định mở. */
+  childTaskRowGroups: { r1: number; r2: number }[];
   freeze: { rows: number; cols: number };
   /** Lưới ngày + hai luật conditional formatting (cú pháp en-US, tham chiếu ô đầu vùng); null = không xuất lưới. */
   grid: { range: Range; barFormula: string; todayFormula: string; barColor: string; todayColor: string; borderColor: string; startCol: number; endCol: number; dayRow: number } | null;
@@ -36,6 +39,8 @@ export type LayoutGroup = { id: string; name: string };
 export type LayoutTask = {
   id: string; groupId: string | null; name: string; assignee: string; support: string; progress: number;
   startDate: string | null; endDate: string | null; days: number | null; note: string;
+  /** Việc cha cùng nhóm (một cấp); khác nhóm/không có thì coi như việc cấp cao nhất. */
+  parentTaskId?: string | null;
   subtasks?: { id: string; name: string; assignee: string; progress: number }[];
 };
 export type LayoutProject = { name: string; code: string; customer: string; startDate: string | null; satWeight: number; sunWeight: number };
@@ -140,20 +145,21 @@ export function buildPlanLayout(p: LayoutProject, owner: string, groups: LayoutG
 
   let r = HEAD_ROW + 2;
   const firstBodyRow = r;
-  let no = 0;
   const gridRow = (row: number) => { for (let c = firstDayCol; c <= lastDayCol; c++) put(row, c, null, { border: 'grid' }); };
   const rowHeights: Record<number, number> = withGrid ? { 4: 18, 6: 28 } : { 6: 22 };
-  const taskRow = (row: number, t?: LayoutTask, childNo?: string) => {
-    const eff = t && !childNo ? effort(t, p) : 0;
+  // num: số hiển thị (số nguyên cho việc cấp cao nhất, "2.1" cho việc con, "2.1.1" cho checklist);
+  // level: mức thụt lề; isTask: hàng việc thật (có ngày công), checklist thì không.
+  const taskRow = (row: number, t?: LayoutTask, num?: string | number, level = 0, isTask = true) => {
+    const eff = t && isTask ? effort(t, p) : 0;
     if (t) {
-      const lines = t.name.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / (childNo ? 45 : 48))), 0);
+      const lines = t.name.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / (48 - 3 * level))), 0);
       rowHeights[row] = Math.max(22, lines * 15 + 6);
     }
     for (const c of table) {
       const k = c.key, at = col.get(k)!;
       switch (k) {
-        case 'no': put(row, at, childNo ?? (t ? ++no : null), { align: 'center', border: 'box' }); break;
-        case 'task': put(row, at, t?.name ?? null, { border: 'box', wrap: true, indent: childNo ? 1 : undefined }); break;
+        case 'no': put(row, at, num ?? null, { align: 'center', border: 'box' }); break;
+        case 'task': put(row, at, t?.name ?? null, { border: 'box', wrap: true, indent: level || undefined }); break;
         case 'assignee': put(row, at, t?.assignee || null, { align: 'center', border: 'box' }); break;
         case 'support': put(row, at, t?.support || null, { align: 'center', border: 'box' }); break;
         case 'progress': put(row, at, t ? t.progress / 100 : null, { fmt: 'pct', align: 'center', border: 'box' }); break;
@@ -166,8 +172,9 @@ export function buildPlanLayout(p: LayoutProject, owner: string, groups: LayoutG
     gridRow(row);
   };
   const subtaskRowGroups: Layout['subtaskRowGroups'] = [];
+  const childTaskRowGroups: Layout['childTaskRowGroups'] = [];
   const dataRows: (string | number | null)[][] = [];
-  let i = 0;
+  let no = 0;
   for (const g of order) {
     merges.push({ r1: r, c1: 2, r2: r, c2: 3 });
     const groupName = g.group ? g.group.name : 'Chưa phân nhóm';
@@ -186,16 +193,38 @@ export function buildPlanLayout(p: LayoutProject, owner: string, groups: LayoutG
     }
     gridRow(r);
     r++;
-    for (const t of g.tasks) {
-      taskRow(r++, t);
-      dataRows.push([++i, g.group?.name ?? '', t.name, t.assignee, t.support, t.progress, t.startDate ? serial(t.startDate) : null, t.endDate ? serial(t.endDate) : null, t.days ?? (effort(t, p) || null), t.note, null]);
-      const childStart = r;
-      for (const [j, child] of (t.subtasks ?? []).entries()) {
-        const childNo = `${no}.${j + 1}`;
-        taskRow(r++, { ...child, groupId: t.groupId, support: '', startDate: null, endDate: null, days: null, note: '' }, childNo);
-        dataRows.push([`${i}.${j + 1}`, g.group?.name ?? '', child.name, child.assignee, null, child.progress, null, null, null, null, t.name]);
+    // Một việc + checklist của nó. level 0 = việc cấp cao nhất, 1 = việc con.
+    // Checklist của việc cha (có việc con) đánh 2.a, 2.b… để không trùng số việc con 2.1, 2.2…
+    const letter = (n: number): string => (n >= 26 ? letter(Math.floor(n / 26) - 1) : '') + String.fromCharCode(97 + (n % 26));
+    const pushTask = (t: LayoutTask, num: string | number, level: number, parent: LayoutTask | null, hasChildren = false) => {
+      taskRow(r++, t, num, level);
+      dataRows.push([num, g.group?.name ?? '', t.name, t.assignee, t.support, t.progress, t.startDate ? serial(t.startDate) : null, t.endDate ? serial(t.endDate) : null, t.days ?? (effort(t, p) || null), t.note, parent?.name ?? null]);
+      const checkStart = r;
+      for (const [j, item] of (t.subtasks ?? []).entries()) {
+        const itemNo = `${num}.${hasChildren ? letter(j) : j + 1}`;
+        taskRow(r++, { ...item, groupId: t.groupId, support: '', startDate: null, endDate: null, days: null, note: '' }, itemNo, level + 1, false);
+        dataRows.push([itemNo, g.group?.name ?? '', item.name, item.assignee, null, item.progress, null, null, null, null, t.name]);
       }
-      if (r > childStart) subtaskRowGroups.push({ r1: childStart, r2: r - 1 });
+      if (r > checkStart) subtaskRowGroups.push({ r1: checkStart, r2: r - 1, depth: level + 1 });
+    };
+    // Việc con (việc cha cùng nhóm) xếp ngay sau việc cha, đánh số <số cha>.<k> — giống web (buildRows).
+    const ids = new Set(g.tasks.map((t) => t.id));
+    const isChild = (t: LayoutTask) => !!t.parentTaskId && ids.has(t.parentTaskId);
+    for (const t of g.tasks) {
+      if (isChild(t)) continue;
+      const num = ++no;
+      const checkStart = r + 1;
+      pushTask(t, num, 0, null, g.tasks.some((c) => c.parentTaskId === t.id));
+      const ownChecklist = r > checkStart ? subtaskRowGroups[subtaskRowGroups.length - 1] : null;
+      const childStart = r;
+      let k = 0;
+      for (const c of g.tasks) if (c.parentTaskId === t.id) pushTask(c, `${num}.${++k}`, 1, t);
+      if (r > childStart) {
+        // Checklist riêng của việc cha nằm sát khối việc con: hai cụm cùng mức kề nhau dễ bị Sheets
+        // gộp làm một, nên cho khối ngoài bao luôn checklist đó và đẩy checklist xuống depth 2.
+        if (ownChecklist) ownChecklist.depth = 2;
+        childTaskRowGroups.push({ r1: ownChecklist ? checkStart : childStart, r2: r - 1 });
+      }
     }
   }
   for (let k = 0; k < 3; k++) taskRow(r++);
@@ -206,7 +235,7 @@ export function buildPlanLayout(p: LayoutProject, owner: string, groups: LayoutG
     const K = colName(firstDayCol), S = colName(col.get('start')!), E = colName(col.get('end')!);
     grid = {
       range: { r1: firstBodyRow, c1: firstDayCol, r2: lastRow, c2: lastDayCol },
-      barFormula: `AND(ISNUMBER($B${firstBodyRow}),$${S}${firstBodyRow}<>"",$${E}${firstBodyRow}<>"",${K}$5>=$${S}${firstBodyRow},${K}$5<=$${E}${firstBodyRow},WEEKDAY(${K}$5)<>1)`,
+      barFormula: `AND($${colName(col.get('task')!)}${firstBodyRow}<>"",$${S}${firstBodyRow}<>"",$${E}${firstBodyRow}<>"",${K}$5>=$${S}${firstBodyRow},${K}$5<=$${E}${firstBodyRow},WEEKDAY(${K}$5)<>1)`,
       todayFormula: `${K}$5=TODAY()`,
       barColor: COLORS.bar, todayColor: COLORS.today, borderColor: COLORS.grid,
       startCol: col.get('start')!, endCol: col.get('end')!, dayRow: 5,
@@ -219,6 +248,7 @@ export function buildPlanLayout(p: LayoutProject, owner: string, groups: LayoutG
     colWidths,
     rowHeights,
     subtaskRowGroups,
+    childTaskRowGroups,
     freeze: { rows: HEAD_ROW, cols: withGrid ? lastTableCol : 0 },
     grid,
     data: {

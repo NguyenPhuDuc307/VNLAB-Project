@@ -65,6 +65,7 @@ export function ProjectPage() {
   }, [full]);
   const [collapsed, setCollapsed] = useState<string[]>(() => pref(`project:${id}:collapsed`, [], (v): v is string[] => Array.isArray(v)));
   const [collapsedTasks, setCollapsedTasks] = useState<string[]>(() => pref(`project:${id}:collapsed-tasks`, [], (v): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')));
+  const [collapsedParents, setCollapsedParents] = useState<string[]>(() => pref(`project:${id}:collapsed-parents`, [], (v): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')));
   const [taskSheet, setTaskSheet] = useState<{ open: boolean; task?: Task | null; groupId?: string | null }>({ open: false });
   const [groupSheet, setGroupSheet] = useState<{ open: boolean; group?: Group | null }>({ open: false });
   const [settings, setSettings] = useState(false);
@@ -76,6 +77,7 @@ export function ProjectPage() {
   useEffect(() => savePref('project:day', dayWidth), [dayWidth]);
   useEffect(() => savePref(`project:${id}:collapsed`, collapsed), [collapsed, id]);
   useEffect(() => savePref(`project:${id}:collapsed-tasks`, collapsedTasks), [collapsedTasks, id]);
+  useEffect(() => savePref(`project:${id}:collapsed-parents`, collapsedParents), [collapsedParents, id]);
 
   const p = q.data;
   // Từ Tổng quan tới thẳng một việc: ?task=<id>.
@@ -496,6 +498,8 @@ export function ProjectPage() {
         focus={focus}
         collapsedTasks={collapsedTasks}
         onToggleTask={(taskId) => setCollapsedTasks((ids) => ids.includes(taskId) ? ids.filter((id) => id !== taskId) : [...ids, taskId])}
+        collapsedParents={collapsedParents}
+        onToggleParent={(taskId) => setCollapsedParents((ids) => ids.includes(taskId) ? ids.filter((id) => id !== taskId) : [...ids, taskId])}
         collapsedUngrouped={collapsed.includes(UNGROUPED)}
         onToggleUngrouped={(c) => setCollapsed((ids) => c ? [...new Set([...ids, UNGROUPED])] : ids.filter((id) => id !== UNGROUPED))}
         onEditTask={(t) => setTaskSheet({ open: true, task: t })}

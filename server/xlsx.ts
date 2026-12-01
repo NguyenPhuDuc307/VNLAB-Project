@@ -37,13 +37,14 @@ export async function renderXlsx(layout: Layout): Promise<Buffer> {
   for (const m of layout.merges) ws.mergeCells(m.r1, m.c1, m.r2, m.c2);
   const g = layout.grid;
   if (g) {
-    // Tô sẵn thanh: hàng việc (STT là số), có đủ bắt đầu / kết thúc, ngày nằm trong khoảng, trừ Chủ nhật.
+    // Tô sẵn thanh: hàng việc (có tên ở cột TASK = C; hàng nhóm gộp B:C nên C trống; việc con có STT dạng "2.1"),
+    // có đủ bắt đầu / kết thúc, ngày nằm trong khoảng, trừ Chủ nhật.
     const val = new Map(layout.cells.map((x) => [`${x.r}:${x.c}`, x.v]));
     const at = (r: number, c: number) => val.get(`${r}:${c}`);
     const S = colName(g.startCol), E = colName(g.endCol);
     for (let r = g.range.r1; r <= g.range.r2; r++) {
       const s = at(r, g.startCol), e = at(r, g.endCol);
-      if (typeof at(r, 2) !== 'number' || typeof s !== 'number' || typeof e !== 'number') continue;
+      if (at(r, 3) == null || at(r, 3) === '' || typeof s !== 'number' || typeof e !== 'number') continue;
       let c1 = 0, c2 = 0;
       for (let c = g.range.c1; c <= g.range.c2; c++) {
         const d = at(g.dayRow, c);

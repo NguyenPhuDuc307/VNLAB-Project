@@ -37,6 +37,9 @@ type Props = {
   onToggleGroup: (g: Group, collapsed: boolean) => void;
   collapsedTasks: string[];
   onToggleTask: (id: string) => void;
+  /** Việc cha đang thu gọn cả khối việc con (khác với thu gọn checklist task con). */
+  collapsedParents?: string[];
+  onToggleParent?: (id: string) => void;
   collapsedUngrouped: boolean;
   onToggleUngrouped: (collapsed: boolean) => void;
   onChangeDates: (t: Task, startDate: string, endDate: string) => void;
@@ -56,16 +59,19 @@ type Props = {
 export type EditField = 'name' | 'assignee' | 'support' | 'progress' | 'startDate' | 'endDate' | 'days';
 const FIELD_ORDER: EditField[] = ['name', 'assignee', 'support', 'progress', 'startDate', 'endDate', 'days'];
 
-type Row = { kind: 'group'; group: Group | null; tasks: Task[] } | { kind: 'task'; task: Task; index: number; child?: boolean } | { kind: 'subtask'; task: Task; subtask: Subtask; index: string };
+type Row = { kind: 'group'; group: Group | null; tasks: Task[] } | { kind: 'task'; task: Task; index: number; child?: boolean; hasChildren?: boolean } | { kind: 'subtask'; task: Task; subtask: Subtask; index: string };
 
 export const UNGROUPED = '__none__';
 
 /** Hàng hiển thị: mỗi nhóm một hàng tóm tắt, rồi các việc (nếu nhóm không thu gọn); việc chưa phân nhóm xếp cuối. */
-export function buildRows(project: ProjectDetail, collapsedTasks: string[] = [], collapsedUngrouped = false): Row[] {
+export function buildRows(project: ProjectDetail, collapsedTasks: string[] = [], collapsedUngrouped = false, collapsedParents: string[] = []): Row[] {
   const rows: Row[] = [];
   let index = 0;
-  const pushTask = (task: Task, child = false) => {
-    rows.push({ kind: 'task', task, index: ++index, child });
+  // hidden: việc con của việc cha đang thu gọn — vẫn đếm số thứ tự để số không đổi khi thu/mở.
+  const pushTask = (task: Task, child = false, hasChildren = false, hidden = false) => {
+    ++index;
+    if (hidden) return;
+    rows.push({ kind: 'task', task, index, child, hasChildren });
     if (!collapsedTasks.includes(task.id)) for (const [i, subtask] of (task.subtasks ?? []).entries()) rows.push({ kind: 'subtask', task, subtask, index: `${index}.${i + 1}` });
   };
   const byGroup = new Map<string, Task[]>();
@@ -79,8 +85,10 @@ export function buildRows(project: ProjectDetail, collapsedTasks: string[] = [],
     const isChild = (t: Task) => !!t.parentTaskId && ids.has(t.parentTaskId);
     for (const t of tasks) {
       if (isChild(t)) continue;
-      pushTask(t);
-      for (const c of tasks) if (c.parentTaskId === t.id) pushTask(c, true);
+      const children = tasks.filter((c) => c.parentTaskId === t.id);
+      const folded = collapsedParents.includes(t.id);
+      pushTask(t, false, children.length > 0);
+      for (const c of children) pushTask(c, true, false, folded);
     }
   };
   for (const g of project.groups) {
@@ -110,7 +118,7 @@ export function spanOf(tasks: Task[]): { start: string; end: string } | null {
 
 const isOverdue = (t: Task, today: string) => !!t.endDate && t.endDate < today && t.progress < 100;
 
-export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTask, onAddTask, onGroupMenu, onDownloadGroup, onToggleGroup, collapsedTasks, onToggleTask, collapsedUngrouped, onToggleUngrouped, onChangeDates, onPatchTask, showBaseline = true, onReorder, onReorderGroups, fullscreen, onToggleFullscreen, menuFor, showScopes = true, headerTools }: Props) {
+export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTask, onAddTask, onGroupMenu, onDownloadGroup, onToggleGroup, collapsedTasks, onToggleTask, collapsedParents = [], onToggleParent, collapsedUngrouped, onToggleUngrouped, onChangeDates, onPatchTask, showBaseline = true, onReorder, onReorderGroups, fullscreen, onToggleFullscreen, menuFor, showScopes = true, headerTools }: Props) {
   const [menu, setMenu] = useState<MenuState>(null);
   // Kéo thả task con (ở số 1.1) trong cùng task cha; bấm không kéo thì không làm gì.
   type SubDrag = { parent: Task; parentId: string; id: string; y0: number; active: boolean; overId: string | null; after: boolean };
@@ -211,7 +219,14 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
     ids.splice(at + (d.after ? 1 : 0), 0, d.task.id);
     onReorder(d.groupKey === UNGROUPED ? null : d.groupKey, ids);
   };
-  const rows = useMemo(() => buildRows(project, collapsedTasks, collapsedUngrouped), [project, collapsedTasks, collapsedUngrouped]);
+  // Nhóm có ít nhất một việc cha (việc con cùng nhóm) → các việc cấp trên trong nhóm chừa chỗ mũi tên.
+  const parentGroups = useMemo(() => {
+    const byId = new Map(project.tasks.map((t) => [t.id, t]));
+    const set = new Set<string>();
+    for (const t of project.tasks) { const p = t.parentTaskId && byId.get(t.parentTaskId); if (p && p.groupId === t.groupId) set.add(t.groupId ?? UNGROUPED); }
+    return set;
+  }, [project.tasks]);
+  const rows = useMemo(() => buildRows(project, collapsedTasks, collapsedUngrouped, collapsedParents), [project, collapsedTasks, collapsedUngrouped, collapsedParents]);
   // Sửa tại chỗ: ô đang sửa; Enter lưu, Esc huỷ, Tab sang ô kế trong hàng.
   const [edit, setEdit] = useState<{ id: string; field: EditField } | null>(null);
   const names = useMemo(() => {
@@ -589,6 +604,14 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
               </button>
               {/* Việc con: thụt vào + một vạch dọc mảnh nối về việc cha (không dùng ký tự └). */}
               <div className={cx('flex min-w-0 items-center gap-1.5 px-2', r.child && 'ml-3 border-l-2 border-line pl-3', canEdit && 'cursor-text')} data-field="name" onDoubleClick={startEdit(t, 'name')}>
+                {/* Việc cha: nút thu/mở cả khối việc con (đậm, màu chữ) — tách khỏi nút checklist bên cạnh (màu primary). */}
+                {r.hasChildren && onToggleParent && <button type="button" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-fill"
+                  aria-label={collapsedParents.includes(t.id) ? 'Mở việc con' : 'Thu gọn việc con'} title={collapsedParents.includes(t.id) ? 'Mở việc con' : 'Thu gọn việc con'} aria-expanded={!collapsedParents.includes(t.id)}
+                  onClick={(e) => { e.stopPropagation(); onToggleParent(t.id); }} onDoubleClick={(e) => e.stopPropagation()}>
+                  {collapsedParents.includes(t.id) ? <CaretRight size={14} weight="bold" /> : <CaretDown size={14} weight="bold" />}
+                </button>}
+                {/* Giữ chỗ để tên các việc cấp trên cùng nhóm thẳng hàng với việc cha có mũi tên. */}
+                {!r.hasChildren && !r.child && onToggleParent && parentGroups.has(t.groupId ?? UNGROUPED) && <span className="h-5 w-5 shrink-0" aria-hidden />}
                 {!!t.subtasks?.length && <button type="button" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-primary hover:bg-fill"
                   aria-label={collapsedTasks.includes(t.id) ? 'Mở rộng task con' : 'Thu gọn task con'} aria-expanded={!collapsedTasks.includes(t.id)}
                   onClick={(e) => { e.stopPropagation(); onToggleTask(t.id); }} onDoubleClick={(e) => e.stopPropagation()}>
