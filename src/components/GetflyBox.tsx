@@ -2,7 +2,7 @@ import { CloudArrowUp, LinkBreak } from '@phosphor-icons/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, useAction, type ProjectDetail } from '../lib/api';
-import { getflyBookmarklet } from '../lib/getfly-bookmarklet';
+import { getflyBookmarklet, getflyScriptBookmarklet } from '../lib/getfly-bookmarklet';
 import { getflyKpiBookmarklet } from '../lib/getfly-kpi-bookmarklet';
 import type { PendingDone } from '../pages/GetflyDone';
 import { Button, Field, Input, SectionLabel, Sheet, useFeedback, cx } from './ui';
@@ -256,6 +256,7 @@ function GetflyDoneLink({ projectId, getflyOrigin }: { projectId: string; getfly
           Hoàn thành + 5★ việc 100%{here > 0 && <span className="ml-1.5 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-semibold text-primary">{here} việc chờ</span>}
         </BookmarkletRow>
         <BookmarkletRow label="✓ KPI" url={(o) => getflyKpiBookmarklet(o, getflyOrigin)} title="Tạo KPI tháng của bạn trên Getfly theo mẫu">Tạo KPI tháng</BookmarkletRow>
+        <BookmarkletRow label="📎 Bình luận" url={(o) => getflyScriptBookmarklet(o + '/getfly/binh-luan.js')} title="Chọn file đính kèm cho bình luận trong công việc đang mở">Bình luận kèm file</BookmarkletRow>
         <p className="text-[12px] text-muted">Kéo nút lên thanh dấu trang, bấm khi đang mở Getfly.</p>
       </div>
     </div>
