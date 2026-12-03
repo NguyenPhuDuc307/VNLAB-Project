@@ -92,8 +92,7 @@ function planRequests(sheetId: number, layout: Layout, existingRules: number, lo
     if (Number(r) > HEAD_ROW) continue;
     reqs.push({ updateDimensionProperties: { range: { sheetId, dimension: 'ROWS', startIndex: Number(r) - 1, endIndex: Number(r) }, properties: { pixelSize: Math.round(h * 1.33) }, fields: 'pixelSize' } });
   }
-  // Sheets đo chữ sau khi áp dụng cỡ chữ, ngắt dòng và độ rộng cột thực tế.
-  reqs.push({ autoResizeDimensions: { dimensions: { sheetId, dimension: 'ROWS', startIndex: HEAD_ROW + 1, endIndex: layout.lastRow } } });
+  reqs.push({ updateDimensionProperties: { range: { sheetId, dimension: 'ROWS', startIndex: HEAD_ROW + 1, endIndex: layout.lastRow }, properties: { pixelSize: 30 }, fields: 'pixelSize' } });
   // Cụm ngoài (khối việc con, depth 1, mở) thêm trước; cụm checklist bên trong thêm sau để Sheets tự nâng depth lên 2.
   for (const group of layout.childTaskRowGroups) {
     const range = { sheetId, dimension: 'ROWS', startIndex: group.r1 - 1, endIndex: group.r2 };
