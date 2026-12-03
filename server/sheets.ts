@@ -5,7 +5,7 @@
 import { sql } from './db.ts';
 import * as D from './data.ts';
 import { gfetch, GoogleError, SHEETS_API, serviceAccountEmail } from './google.ts';
-import { buildPlanLayout, FONT, type Cell, type Layout, type Range } from './plan-layout.ts';
+import { buildPlanLayout, FONT, HEAD_ROW, type Cell, type Layout, type Range } from './plan-layout.ts';
 
 export const SHEET_URL = (id: string) => `https://docs.google.com/spreadsheets/d/${id}/edit`;
 
@@ -89,8 +89,11 @@ function planRequests(sheetId: number, layout: Layout, existingRules: number, lo
     reqs.push({ updateDimensionProperties: { range: { sheetId, dimension: 'COLUMNS', startIndex: Number(c) - 1, endIndex: Number(c) }, properties: { pixelSize: Math.round(w * 7 + 5) }, fields: 'pixelSize' } });
   }
   for (const [r, h] of Object.entries(layout.rowHeights)) {
+    if (Number(r) > HEAD_ROW) continue;
     reqs.push({ updateDimensionProperties: { range: { sheetId, dimension: 'ROWS', startIndex: Number(r) - 1, endIndex: Number(r) }, properties: { pixelSize: Math.round(h * 1.33) }, fields: 'pixelSize' } });
   }
+  // Sheets đo chữ sau khi áp dụng cỡ chữ, ngắt dòng và độ rộng cột thực tế.
+  reqs.push({ autoResizeDimensions: { dimensions: { sheetId, dimension: 'ROWS', startIndex: HEAD_ROW + 1, endIndex: layout.lastRow } } });
   // Cụm ngoài (khối việc con, depth 1, mở) thêm trước; cụm checklist bên trong thêm sau để Sheets tự nâng depth lên 2.
   for (const group of layout.childTaskRowGroups) {
     const range = { sheetId, dimension: 'ROWS', startIndex: group.r1 - 1, endIndex: group.r2 };

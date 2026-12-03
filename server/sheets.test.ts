@@ -161,6 +161,9 @@ test('đồng bộ Google Sheets: tạo sheet mới + chia sẻ, ghi PLAN/Dữ l
     assert.equal((await j('POST', `/projects/${p.id}/sheet/sync`, {})).status, 200);
     const childReqs = g.calls.filter((c) => c.path.endsWith(':batchUpdate')).flatMap((c) => c.body.requests as any[]);
     const planId = g.sheets.get('EXISTING00000000000000000000')!.tabs.find((t) => t.title === 'PLAN')!.sheetId;
+    const fitRows = childReqs.find(r => r.autoResizeDimensions?.dimensions.sheetId === planId);
+    assert.deepEqual(fitRows?.autoResizeDimensions.dimensions, { sheetId: planId, dimension: 'ROWS', startIndex: 7, endIndex: 14 });
+    assert.ok(!childReqs.some(r => r.updateDimensionProperties?.range.dimension === 'ROWS' && r.updateDimensionProperties.range.startIndex >= 7 && r.updateDimensionProperties.fields === 'pixelSize'));
     const groupRow = childReqs.find((r) => r.updateCells?.range?.sheetId === planId && r.updateCells.range.startRowIndex === 7).updateCells.rows[0].values;
     assert.equal(groupRow[0].userEnteredValue.stringValue, 'Thiết kế (1)');
     assert.equal(groupRow[0].userEnteredFormat.textFormat.bold, true);
