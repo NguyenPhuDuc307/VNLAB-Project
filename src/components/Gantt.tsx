@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { planShift, type Group, type ProjectDetail, type Task, type TaskInput, type Subtask } from '../lib/api';
 import { addDays, coveredDays, dayNumber, diffDays, fmtDayMonth, fmtShort, fmtNum, fromDayNumber, mondayOf, WEEKDAY_SHORT, weekday, workDays } from '../lib/dates';
 import { cx, IconButton } from './ui';
+import { GanttColumnHeaders } from './GanttColumnHeaders';
 import { ScopeChip } from './ScopesEditor';
 import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
 
@@ -470,15 +471,7 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
         <div className="gantt-row">
           <div className="gantt-left h-full items-stretch">
             {headerTools && <div className="gantt-tools" onDoubleClick={(e) => e.stopPropagation()}>{headerTools}</div>}
-            <div className="c-no flex h-full items-end px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted">#</div>
-            <div className="flex h-full items-end px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted">Việc</div>
-            <div className="c-asg flex h-full items-end px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted">Phụ trách</div>
-            <div className="c-sup flex h-full items-end px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted">Hỗ trợ</div>
-            <div className="flex h-full items-end px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted">Tiến độ</div>
-            <div className="c-start flex h-full items-end px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted">Bắt đầu</div>
-            <div className="c-end flex h-full items-end px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted">Kết thúc</div>
-            <div className="c-days flex h-full items-end px-2 pb-1.5 text-right text-[10.5px] font-semibold uppercase tracking-wider text-muted">Ngày</div>
-            <div className="c-note flex h-full items-end px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted">Ghi chú</div>
+            <GanttColumnHeaders view={view} />
           </div>
           {!list && (
             <div className="gantt-days flex-col" style={{ backgroundImage: 'none' }}>
