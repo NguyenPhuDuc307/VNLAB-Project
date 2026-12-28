@@ -1,5 +1,5 @@
-// Bookmarklet "✓ KPI": tạo KPI tháng của chính mình trên Getfly (web Vue SPA) theo mẫu KPI tháng 11/2026.
-// Luồng giống "✓ Getfly" (getfly-bookmarklet.ts): mở cửa sổ <Project>/getfly-kpi -> người dùng xem / sửa bản nháp
+// Bookmarklet "KPI": tạo KPI tháng của chính mình trên Getfly (web Vue SPA) theo mẫu KPI tháng 11/2026.
+// Luồng giống "Hoàn thành" (getfly-bookmarklet.ts): mở cửa sổ <Project>/getfly-kpi -> người dùng xem / sửa bản nháp
 // (GET /api/getfly/kpi-draft) -> bấm Gửi -> postMessage({ type: 'vnlab-getfly-kpi-draft', draft }) về tab Getfly
 // -> khung nổi xác nhận "Tạo" / "Huỷ" -> tự bấm trên Getfly:
 //   #/kpi/list (dừng nếu đã có KPI cùng tên) -> #/kpi/create/list: "Tên KPI (*)" -> "Tiếp theo"
@@ -33,7 +33,7 @@ export const KPI_BOOKMARKLET_SOURCE = String.raw`(function () {
       d.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;width:340px;max-width:calc(100vw - 32px);max-height:70vh;overflow:auto;background:#fff;color:#1d1d1f;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:12px 14px;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;text-align:left';
       document.body.appendChild(d);
     }
-    d.innerHTML = '<div style="font-weight:700;margin-bottom:4px">✓ KPI</div>' + html;
+    d.innerHTML = '<div style="font-weight:700;margin-bottom:4px">KPI</div>' + html;
     if (buttons && buttons.length) {
       var row = document.createElement('div');
       row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:10px';
@@ -443,7 +443,7 @@ export const KPI_BOOKMARKLET_SOURCE = String.raw`(function () {
 
 const minify = (src: string) => src.split('\n').map((l) => l.trim()).filter(Boolean).join('\n');
 
-/** URL `javascript:` của nút "✓ KPI". */
+/** URL `javascript:` của nút "KPI". */
 /** Mã chạy trên Getfly (đã điền origin), phục vụ ở /bm/kpi.js. */
 export function getflyKpiBookmarkletScript(projectOrigin: string, getflyOrigin: string) {
   return minify(KPI_BOOKMARKLET_SOURCE

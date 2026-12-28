@@ -405,7 +405,7 @@ auth.get('/getfly/status', (c) => c.json(getflyStatus()));
 auth.get('/getfly/users', async (c) => c.json(await getflyUsers()));
 /** Việc xong 100% có bản trên Getfly mà chưa đánh dấu "Hoàn thành" — trang /getfly-hoan-thanh gửi cho bookmarklet trên tab Getfly. */
 auth.get('/getfly/pending-done', requirePermission('project.project.write'), async (c) => c.json(await pendingDone(c.get('user'))));
-/** Bản nháp KPI tháng của chính người đang đăng nhập (trang /getfly-kpi gửi cho bookmarklet "✓ KPI" trên tab Getfly). */
+/** Bản nháp KPI tháng của chính người đang đăng nhập (trang /getfly-kpi gửi cho bookmarklet "KPI" trên tab Getfly). */
 auth.get('/getfly/kpi-draft', requirePermission('project.project.write'), async (c) => {
   const month = c.req.query('month') ?? '';
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new HTTPException(400, { message: 'Tháng phải dạng YYYY-MM' });

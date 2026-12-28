@@ -60,7 +60,7 @@ type Props = {
 export type EditField = 'name' | 'assignee' | 'support' | 'progress' | 'startDate' | 'endDate' | 'days';
 const FIELD_ORDER: EditField[] = ['name', 'assignee', 'support', 'progress', 'startDate', 'endDate', 'days'];
 
-type Row = { kind: 'group'; group: Group | null; tasks: Task[] } | { kind: 'task'; task: Task; index: number; child?: boolean; hasChildren?: boolean } | { kind: 'subtask'; task: Task; subtask: Subtask; index: string };
+type Row = { kind: 'group'; group: Group | null; tasks: Task[] } | { kind: 'task'; task: Task; index: number; child?: boolean; hasChildren?: boolean } | { kind: 'subtask'; task: Task; child: boolean; subtask: Subtask; index: string };
 
 export const UNGROUPED = '__none__';
 
@@ -73,7 +73,7 @@ export function buildRows(project: ProjectDetail, collapsedTasks: string[] = [],
     ++index;
     if (hidden) return;
     rows.push({ kind: 'task', task, index, child, hasChildren });
-    if (!collapsedTasks.includes(task.id)) for (const [i, subtask] of (task.subtasks ?? []).entries()) rows.push({ kind: 'subtask', task, subtask, index: `${index}.${i + 1}` });
+    if (!collapsedTasks.includes(task.id)) for (const [i, subtask] of (task.subtasks ?? []).entries()) rows.push({ kind: 'subtask', task, child, subtask, index: `${index}.${i + 1}` });
   };
   const byGroup = new Map<string, Task[]>();
   for (const t of project.tasks) {
@@ -220,14 +220,16 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
     ids.splice(at + (d.after ? 1 : 0), 0, d.task.id);
     onReorder(d.groupKey === UNGROUPED ? null : d.groupKey, ids);
   };
-  // Nhóm có ít nhất một việc cha (việc con cùng nhóm) → các việc cấp trên trong nhóm chừa chỗ mũi tên.
-  const parentGroups = useMemo(() => {
-    const byId = new Map(project.tasks.map((t) => [t.id, t]));
-    const set = new Set<string>();
-    for (const t of project.tasks) { const p = t.parentTaskId && byId.get(t.parentTaskId); if (p && p.groupId === t.groupId) set.add(t.groupId ?? UNGROUPED); }
-    return set;
-  }, [project.tasks]);
   const rows = useMemo(() => buildRows(project, collapsedTasks, collapsedUngrouped, collapsedParents), [project, collapsedTasks, collapsedUngrouped, collapsedParents]);
+  const controlWidth = useMemo(() => {
+    const parents = new Set(project.tasks.map((task) => task.parentTaskId));
+    let maxButtons = 0;
+    for (const task of project.tasks) {
+      const buttons = Number(!!onToggleParent && parents.has(task.id)) + Number(!!task.subtasks?.length);
+      maxButtons = Math.max(maxButtons, buttons);
+    }
+    return maxButtons * 26;
+  }, [project.tasks, onToggleParent]);
   // Sửa tại chỗ: ô đang sửa; Enter lưu, Esc huỷ, Tab sang ô kế trong hàng.
   const [edit, setEdit] = useState<{ id: string; field: EditField } | null>(null);
   const names = useMemo(() => {
@@ -574,7 +576,7 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
             </div>
           );
         }
-        if (r.kind === 'subtask') return <SubtaskRow key={`sub-${r.subtask.id}`} parent={r.task} subtask={r.subtask} index={r.index} canEdit={canEdit} onPatch={onPatchTask} onOpen={compact ? () => onEditTask(r.task) : undefined}
+        if (r.kind === 'subtask') return <SubtaskRow key={`sub-${r.subtask.id}`} nameInset={6 + controlWidth + (r.child ? 32 : 16)} parent={r.task} subtask={r.subtask} index={r.index} canEdit={canEdit} onPatch={onPatchTask} onOpen={compact ? () => onEditTask(r.task) : undefined}
           drag={subDrag?.active && subDrag.parentId === r.task.id ? (subDrag.id === r.subtask.id ? 'is-dragging' : subDrag.overId === r.subtask.id ? (subDrag.after ? 'drop-after' : 'drop-before') : undefined) : undefined}
           handle={canEdit ? { onPointerDown: (e) => beginSub(e, r.task, r.subtask.id), onPointerMove: moveSub, onPointerUp: endSub, onPointerCancel: () => setSubDrag(null) } : undefined}>
           {!list && <div className="gantt-days min-h-10">{dayCells(`sub-${r.subtask.id}`)}</div>}
@@ -596,26 +598,25 @@ export function Gantt({ project, today, view, dayWidth, canEdit, focus, onEditTa
                 <DotsSixVertical size={16} weight="bold" className="hidden group-hover:block" />
               </button>
               {/* Việc con: thụt vào + một vạch dọc mảnh nối về việc cha (không dùng ký tự └). */}
-              <div className={cx('flex min-w-0 items-center gap-1.5 px-2', r.child && 'ml-3 border-l-2 border-line pl-3', canEdit && 'cursor-text')} data-field="name" onDoubleClick={startEdit(t, 'name')}>
-                {/* Việc cha: nút thu/mở cả khối việc con (đậm, màu chữ) — tách khỏi nút checklist bên cạnh (màu primary). */}
-                {r.hasChildren && onToggleParent && <button type="button" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-fill"
-                  aria-label={collapsedParents.includes(t.id) ? 'Mở việc con' : 'Thu gọn việc con'} title={collapsedParents.includes(t.id) ? 'Mở việc con' : 'Thu gọn việc con'} aria-expanded={!collapsedParents.includes(t.id)}
-                  onClick={(e) => { e.stopPropagation(); onToggleParent(t.id); }} onDoubleClick={(e) => e.stopPropagation()}>
-                  {collapsedParents.includes(t.id) ? <CaretRight size={14} weight="bold" /> : <CaretDown size={14} weight="bold" />}
-                </button>}
-                {/* Giữ chỗ để tên các việc cấp trên cùng nhóm thẳng hàng với việc cha có mũi tên. */}
-                {!r.hasChildren && !r.child && onToggleParent && parentGroups.has(t.groupId ?? UNGROUPED) && <span className="h-5 w-5 shrink-0" aria-hidden />}
-                {!!t.subtasks?.length && <button type="button" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-primary hover:bg-fill"
-                  aria-label={collapsedTasks.includes(t.id) ? 'Mở rộng task con' : 'Thu gọn task con'} aria-expanded={!collapsedTasks.includes(t.id)}
-                  onClick={(e) => { e.stopPropagation(); onToggleTask(t.id); }} onDoubleClick={(e) => e.stopPropagation()}>
-                  {collapsedTasks.includes(t.id) ? <CaretRight size={12} /> : <CaretDown size={12} />}
-                </button>}
-                {/* Phạm vi đứng đầu (trước dấu xong và tên). */}
-                {showScopes && t.scopeId && scopeById.get(t.scopeId) && !editable(t, 'name') && <ScopeChip scope={scopeById.get(t.scopeId)!} className="shrink-0 self-start mt-px" />}
-                {t.progress >= 100 && !editable(t, 'name') && <CheckCircle size={15} weight="fill" className="shrink-0 text-ok" aria-label="Đã xong" />}
+              <div className={cx('flex min-w-0 items-center gap-1.5 px-2', r.child && 'ml-3.5 border-l-2 border-line', canEdit && 'cursor-text')} data-field="name" onDoubleClick={startEdit(t, 'name')}>
+                {controlWidth > 0 && <span className="flex shrink-0 items-center gap-1.5" style={{ width: controlWidth - 6 }}>
+                  {/* Việc cha: nút thu/mở cả khối việc con (đậm, màu chữ) — tách khỏi nút checklist bên cạnh (màu primary). */}
+                  {r.hasChildren && onToggleParent && <button type="button" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-fill"
+                    aria-label={collapsedParents.includes(t.id) ? 'Mở việc con' : 'Thu gọn việc con'} title={collapsedParents.includes(t.id) ? 'Mở việc con' : 'Thu gọn việc con'} aria-expanded={!collapsedParents.includes(t.id)}
+                    onClick={(e) => { e.stopPropagation(); onToggleParent(t.id); }} onDoubleClick={(e) => e.stopPropagation()}>
+                    {collapsedParents.includes(t.id) ? <CaretRight size={14} weight="bold" /> : <CaretDown size={14} weight="bold" />}
+                  </button>}
+                  {!!t.subtasks?.length && <button type="button" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-primary hover:bg-fill"
+                    aria-label={collapsedTasks.includes(t.id) ? 'Mở rộng task con' : 'Thu gọn task con'} aria-expanded={!collapsedTasks.includes(t.id)}
+                    onClick={(e) => { e.stopPropagation(); onToggleTask(t.id); }} onDoubleClick={(e) => e.stopPropagation()}>
+                    {collapsedTasks.includes(t.id) ? <CaretRight size={12} /> : <CaretDown size={12} />}
+                  </button>}
+                </span>}
                 {editable(t, 'name') ? <InlineTaskName value={t.name} onCommit={(v) => { setEdit(null); commitEdit(t, 'name', v); }} onCancel={() => setEdit(null)} onNext={(v) => { commitEdit(t, 'name', v); nextField(t, 'name'); }} /> : <div className="min-w-0 flex-1"><TaskName text={t.name} completed={t.progress >= 100} />
 
                 </div>}
+                {showScopes && t.scopeId && scopeById.get(t.scopeId) && !editable(t, 'name') && <ScopeChip scope={scopeById.get(t.scopeId)!} className="shrink-0 self-start mt-px" />}
+                {t.progress >= 100 && !editable(t, 'name') && <CheckCircle size={15} weight="fill" className="shrink-0 text-ok" aria-label="Đã xong" />}
                 {late && !editable(t, 'name') && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger" title="Quá hạn" />}
               </div>
               <div className={cx('c-asg min-w-0 px-2 text-[12px] text-ink-2', canEdit && 'cursor-text')} title={t.assignee} data-field="assignee" onDoubleClick={startEdit(t, 'assignee')}>
@@ -821,8 +822,8 @@ function TaskName({ text, completed, prefix }: { text: string; completed: boolea
   </div>;
 }
 
-function SubtaskRow({ parent, subtask, index, canEdit, onPatch, children, drag, handle, onOpen }: {
-  parent: Task; subtask: Subtask; index: string; canEdit: boolean;
+function SubtaskRow({ nameInset, parent, subtask, index, canEdit, onPatch, children, drag, handle, onOpen }: {
+  nameInset: number; parent: Task; subtask: Subtask; index: string; canEdit: boolean;
   /** Màn hẹp: chạm task con là mở chi tiết task cha (nơi sửa task con). */
   onOpen?: () => void;
   onPatch: Props['onPatchTask']; children: React.ReactNode;
@@ -845,9 +846,7 @@ function SubtaskRow({ parent, subtask, index, canEdit, onPatch, children, drag, 
         <span className={cx('num', handle && 'group-hover/sub:hidden')}>{index}</span>
         {handle && <DotsSixVertical size={16} weight="bold" className="hidden group-hover/sub:block" />}
       </span>
-      {/* Task con thụt vào sâu hơn tên task cha (cha: lề 6px + nút mũi tên 16px + khoảng cách 6px = 28px; con: 44px).
-          Dùng style trực tiếp vì lớp padding của Tailwind nằm trong layer, bị rule `.gantt-left > *` đè. */}
-      <div className={cx('flex min-w-0 items-center', canEdit && 'cursor-text')} style={{ paddingLeft: 44 }} onClick={onOpen} onDoubleClick={() => edit('name')}>
+      <div className={cx('flex min-w-0 items-center', canEdit && 'cursor-text')} style={{ paddingLeft: nameInset }} onClick={onOpen} onDoubleClick={() => edit('name')}>
         {editing === 'name' ? <InlineTaskName value={subtask.name} onCommit={(v) => commit('name', v)} onCancel={() => setEditing(null)} onNext={(v) => commit('name', v)} /> : <span className="min-w-0 whitespace-pre-wrap break-words text-[13px] font-medium leading-snug [overflow-wrap:anywhere]" title={subtask.name}>{subtask.name}</span>}
       </div>
       <div className={cx('c-asg min-w-0 px-2 text-[12px] text-ink-2', canEdit && 'cursor-text')} onClick={onOpen} onDoubleClick={() => edit('assignee')}>

@@ -252,11 +252,11 @@ function GetflyDoneLink({ projectId, getflyOrigin }: { projectId: string; getfly
       <SectionLabel>Nút trên Getfly</SectionLabel>
       <div className="space-y-2 rounded-[20px] bg-fill px-4 py-3 text-[13px]"
         title="API Getfly không đổi được trạng thái / tạo KPI, nên các nút này chạy ngay trên tab Getfly đã đăng nhập. Việc tụt dưới 100% sẽ được đánh dấu lại lần sau (trạng thái trên Getfly không tự mở lại). Đã kéo nút cũ thì chuột phải → Sửa để đổi tên, hoặc kéo lại.">
-        <BookmarkletRow label="✓ Getfly" url={(o) => getflyBookmarklet(o, getflyOrigin)} title="Đánh dấu Hoàn thành + 5 sao mọi việc đã xong 100%">
+        <BookmarkletRow label="Hoàn thành" url={(o) => getflyBookmarklet(o, getflyOrigin)} title="Đánh dấu Hoàn thành + 5 sao mọi việc đã xong 100%">
           Hoàn thành + 5★ việc 100%{here > 0 && <span className="ml-1.5 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-semibold text-primary">{here} việc chờ</span>}
         </BookmarkletRow>
-        <BookmarkletRow label="✓ KPI" url={(o) => getflyKpiBookmarklet(o, getflyOrigin)} title="Tạo KPI tháng của bạn trên Getfly theo mẫu">Tạo KPI tháng</BookmarkletRow>
-        <BookmarkletRow label="📎 Bình luận" url={(o) => getflyScriptBookmarklet(o + '/getfly/binh-luan.js')} title="Chọn file đính kèm cho bình luận trong công việc đang mở">Bình luận kèm file</BookmarkletRow>
+        <BookmarkletRow label="KPI" url={(o) => getflyKpiBookmarklet(o, getflyOrigin)} title="Tạo KPI tháng của bạn trên Getfly theo mẫu">Tạo KPI tháng</BookmarkletRow>
+        <BookmarkletRow label="Bình luận" url={(o) => getflyScriptBookmarklet(o + '/getfly/binh-luan.js')} title="Chọn file đính kèm cho bình luận trong công việc đang mở">Bình luận kèm file</BookmarkletRow>
         <p className="text-[12px] text-muted">Kéo nút lên thanh dấu trang, bấm khi đang mở Getfly.</p>
       </div>
     </div>

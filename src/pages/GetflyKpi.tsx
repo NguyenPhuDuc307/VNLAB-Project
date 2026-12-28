@@ -13,7 +13,7 @@ const AMMS = 'ed9e4fda-856b-48eb-8227-664d01f7502d';
 const KEY = 'vnlab-kpi-project';
 const monthOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
-/** Cửa sổ bật lên của bookmarklet "✓ KPI": chọn tháng / dự án, sửa bản nháp, gửi sang tab Getfly và theo dõi từng bước. */
+/** Cửa sổ bật lên của bookmarklet "KPI": chọn tháng / dự án, sửa bản nháp, gửi sang tab Getfly và theo dõi từng bước. */
 export function GetflyKpiPage() {
   const status = useGetflyStatus();
   const origin = status.data?.webOrigin;
@@ -64,7 +64,7 @@ export function GetflyKpiPage() {
         <LogoTile className="h-9 w-9 rounded-full" logoClassName="h-6 w-6" />
         <h1 className="text-[17px] font-bold">KPI tháng trên Getfly</h1>
       </header>
-      {!opener && <p className="text-[12px] text-muted">Mở bằng nút ✓ KPI trên Getfly.</p>}
+      {!opener && <p className="text-[12px] text-muted">Mở bằng nút KPI trên Getfly.</p>}
       <div className="grid grid-cols-2 gap-2">
         <Select aria-label="Tháng" value={month} onChange={(e) => setMonth(e.target.value)}>
           {months.map((m) => <option key={m} value={m}>Tháng {Number(m.slice(5))}/{m.slice(0, 4)}</option>)}
@@ -98,7 +98,7 @@ export function GetflyKpiPage() {
       {sent && <p className="flex items-center gap-2 text-muted"><CircleNotch className="animate-spin" size={16} /> Đang tạo trên Getfly{progress ? ` · ${progress.step}/6` : '…'}</p>}
       {result && (result.ok
         ? <p className="flex items-center gap-2 font-semibold text-ok"><CheckCircle size={16} weight="fill" /> Đã tạo KPI trên Getfly</p>
-        : <p className="flex items-start gap-2 text-danger"><WarningCircle size={16} className="mt-0.5 shrink-0" /> {result.cancelled ? 'Đã huỷ' : `Dừng ở bước ${result.step ?? '?'}: ${result.error ?? 'lỗi'} — bấm lại ✓ KPI để thử lại`}</p>)}
+        : <p className="flex items-start gap-2 text-danger"><WarningCircle size={16} className="mt-0.5 shrink-0" /> {result.cancelled ? 'Đã huỷ' : `Dừng ở bước ${result.step ?? '?'}: ${result.error ?? 'lỗi'} — bấm lại KPI để thử lại`}</p>)}
       {result?.ok && <Button variant="secondary" block onClick={() => window.close()}>Đóng</Button>}
     </div>
   );

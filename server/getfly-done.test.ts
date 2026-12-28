@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { once } from 'node:events';
 import { runInNewContext } from 'node:vm';
 import { cookieOf, memoryDb, startServer } from './test-helpers.ts';
+import { doneComment } from './getfly.ts';
 import { GETFLY_DONE_PATH, getflyBookmarklet, getflyBookmarkletScript } from '../src/lib/getfly-bookmarklet.ts';
 
 test('Bookmarklet Hoàn thành Getfly: URL javascript:, chứa trang popup và là JS hợp lệ', () => {
@@ -21,7 +22,7 @@ test('Bookmarklet Hoàn thành Getfly: URL javascript:, chứa trang popup và l
   assert.ok(!/\balert\(|\bconfirm\(/.test(src)); // không dùng hộp thoại chặn
   assert.doesNotThrow(() => new Function(src)); // cú pháp hợp lệ
   // Chỉ nhận hộp việc mới mở sau khi đổi hash (Getfly có việc trùng tên), đối chiếu id / mã, hash trùng thì về #/tasks trước.
-  for (const s of ['MutationObserver', 'before.indexOf(m) < 0', 'verifyTask', "'task_id=' + it.getflyId", 'closeAll()', "location.hash === target", "location.hash = '#/tasks'", '.colse-modal']) assert.ok(src.includes(s), s);
+  for (const s of ['MutationObserver', 'before.indexOf(m) < 0', 'verifyTask', 'it.getflyName', 'commentParent(it)', '!r.already && it.parent', "'task_id=' + it.getflyId", 'closeAll()', "location.hash === target", "location.hash = '#/tasks'", '.colse-modal']) assert.ok(src.includes(s), s);
 });
 
 test('Popup Getfly: báo sẵn sàng, chỉ nhận Bắt đầu từ đúng popup và không chạy hai lần', () => {
@@ -123,7 +124,7 @@ test('Getfly pending-done / mark-done: theo quyền sửa, chỉ tin trạng th�
     // Chỉ việc 100% có id Getfly mà trên Getfly chưa hoàn thành, ở dự án tôi được sửa.
     const pend = (await owner('GET', '/getfly/pending-done')).body;
     assert.deepEqual(pend.map((x: any) => x.getflyId), [9180, 9207]);
-    assert.deepEqual(pend[0], { projectId: p.id, projectName: 'AMMS', taskId: done.id, name: 'Xong rồi', getflyId: 9180, getflyCode: 'CVI/9180' });
+    assert.deepEqual(pend[0], { projectId: p.id, projectName: 'AMMS', taskId: done.id, name: 'Xong rồi', getflyId: 9180, getflyCode: 'CVI/9180', getflyName: 'Việc 9180' });
     assert.equal(await at(9207), null); // tự sửa dấu sai
     assert.ok(await at(9300)); // Getfly đã hoàn thành -> ghi nhận luôn
     assert.deepEqual((await editor('GET', '/getfly/pending-done')).body.map((x: any) => x.getflyId), [9180, 9207]);
@@ -154,6 +155,18 @@ test('Getfly pending-done / mark-done: theo quyền sửa, chỉ tin trạng th�
     await owner('PATCH', `/projects/${p.id}/tasks/${done.id}`, { progress: 100 });
     assert.deepEqual((await owner('GET', '/getfly/pending-done')).body.map((x: any) => x.getflyId), [9207]);
     assert.ok(await at(9180));
+
+    // Việc cha để bình luận: cha gắn cho nhóm (g:<nhóm>), hoặc việc cha (t:<việc>) đã có liên kết Getfly.
+    assert.equal(doneComment('01. Tiếp nhận yêu cầu và lập kế hoạch', '2026-12-02'), '02/12: đã xong tiếp nhận yêu cầu và lập kế hoạch');
+    assert.equal(doneComment('Đổi tên kho', '2026-11-30'), '30/11: đã xong đổi tên kho');
+    const one = async () => (await owner('GET', '/getfly/pending-done')).body[0];
+    assert.equal((await one()).parent, undefined); // nhóm chưa gắn việc cha -> không bình luận
+    await mem.db.query(`update projects set getfly_groups = $1::jsonb where id = $2`, [JSON.stringify({ [g.id]: { id: 9100, code: 'CVI/9100', name: 'Cha nhóm' } }), p.id]);
+    const withGroup = await one();
+    assert.deepEqual(withGroup.parent, { getflyId: 9100, getflyCode: 'CVI/9100', name: 'Cha nhóm' });
+    assert.match(withGroup.comment, /^\d{2}\/\d{2}: đã xong bị báo nhầm là xong$/);
+    await mem.db.query(`update getfly_links set parent_local = $1 where getfly_id = 9207`, [`t:${done.id}`]);
+    assert.deepEqual((await one()).parent, { getflyId: 9180, getflyCode: 'CVI/9180', name: 'Xong rồi', getflyName: 'Việc 9180' });
   } finally {
     await srv.stop();
     await mem.close();

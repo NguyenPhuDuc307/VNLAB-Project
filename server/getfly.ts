@@ -856,7 +856,20 @@ export async function unsyncGetfly(projectId: string, onProgress: Progress = () 
 // API v3 không cho đổi trạng thái việc, nên bookmarklet chạy trên tab Getfly đã đăng nhập tự bấm "Hoàn thành" + 5 sao
 // (src/lib/getfly-bookmarklet.ts). Server chỉ đưa danh sách việc cần đánh dấu và ghi nhận việc đã xong (completed_at).
 
-export type PendingDone = { projectId: string; projectName: string; taskId: string; name: string; getflyId: number; getflyCode: string };
+/** getflyName: tên việc đang có trên Getfly khi khác tên bên Project (đổi tên chưa đồng bộ) — bookmarklet tìm hộp việc theo tên này. */
+export type PendingDone = {
+  projectId: string; projectName: string; taskId: string; name: string; getflyId: number; getflyCode: string; getflyName?: string;
+  /** Việc cha trên Getfly (cha của nhóm hoặc việc cha) và dòng bình luận "dd/mm: tên việc" bookmarklet ghi vào đó sau khi hoàn thành. */
+  parent?: { getflyId: number; getflyCode: string; name: string; getflyName?: string };
+  comment?: string;
+};
+
+/** Dòng bình luận ở việc cha: "02/12: đã xong tiếp nhận yêu cầu và lập kế hoạch" — ngày xong (dd/mm), tên bỏ số thứ tự đầu, chữ đầu viết thường. */
+export function doneComment(name: string, day: string) {
+  const text = name.trim().replace(/^\d+\s*[.)\-:]\s*/, '');
+  return `${day.slice(8, 10)}/${day.slice(5, 7)}: đã xong ${text.charAt(0).toLocaleLowerCase('vi')}${text.slice(1)}`;
+}
+const vnDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 
 /** Điều kiện chung: liên kết của việc (không phải nhóm / task con) đạt 100%, có id Getfly, ở dự án tôi được sửa. */
 const editableBy = (user: Pick<D.UserRow, 'id' | 'email'>) => sql`(
@@ -870,20 +883,20 @@ export const GETFLY_DONE_STATUS = '6';
 
 /** Trạng thái các việc Getfly theo id: lật danh sách (mới -> cũ) tới khi thấy đủ hoặc đã qua id nhỏ nhất, tối đa 30 trang.
  *  fresh = false thì dùng cache ~60 giây của scanTasks; id không thấy thì không có trong Map. */
-async function getflyTaskStatuses(ids: number[], fresh: boolean): Promise<Map<number, string>> {
+async function getflyTaskStatuses(ids: number[], fresh: boolean, names?: Map<number, string>): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const want = new Set(ids);
   if (!fresh) {
     for (const id of ids) {
       const c = taskCache.get(String(id));
-      if (c && c.until > Date.now()) { out.set(id, String(c.task.task_status)); want.delete(id); }
+      if (c && c.until > Date.now()) { out.set(id, String(c.task.task_status)); names?.set(id, String(c.task.task_name ?? '')); want.delete(id); }
     }
   }
   if (!want.size) return out;
   const min = Math.min(...want);
   await scanTasks((t) => {
     const id = Number(t.task_id);
-    if (want.has(id)) { out.set(id, String(t.task_status)); want.delete(id); }
+    if (want.has(id)) { out.set(id, String(t.task_status)); names?.set(id, String(t.task_name ?? '')); want.delete(id); }
     return want.size === 0;
   }, 30, (rows) => rows.length > 0 && rows.every((t) => Number(t.task_id) < min));
   return out;
@@ -896,16 +909,26 @@ async function getflyTaskStatuses(ids: number[], fresh: boolean): Promise<Map<nu
  * Không tra được Getfly (chưa cấu hình / lỗi / không thấy việc) thì dựa vào completed_at.
  */
 export async function pendingDone(user: Pick<D.UserRow, 'id' | 'email'>): Promise<PendingDone[]> {
-  const rows = await sql<{ projectId: string; projectName: string; taskId: string; name: string; getflyId: string; getflyCode: string; completedAt: Date | null }[]>`
-    select p.id as project_id, p.name as project_name, t.id as task_id, t.name, l.getfly_id, l.getfly_code, l.completed_at
+  const rows = await sql<{
+    projectId: string; projectName: string; taskId: string; name: string; getflyId: string; getflyCode: string; completedAt: Date | null;
+    parentLocal: string | null; endDate: string | Date | null; getflyGroups: D.ProjectRow['getflyGroups'] | null; doneAt: Date | null;
+    parentGetflyId: string | null; parentGetflyCode: string | null; parentName: string | null;
+  }[]>`
+    select p.id as project_id, p.name as project_name, t.id as task_id, t.name, l.getfly_id, l.getfly_code, l.completed_at,
+      l.parent_local, t.end_date, p.getfly_groups,
+      (select max(h.at) from task_history h where h.task_id = t.id and h.field = 'progress' and h.new_value = '100') as done_at,
+      pl.getfly_id as parent_getfly_id, pl.getfly_code as parent_getfly_code, pt.name as parent_name
     from getfly_links l
     join tasks t on t.project_id = l.project_id and t.id::text = l.local_id
     join projects p on p.id = l.project_id
+    left join getfly_links pl on pl.project_id = l.project_id and l.parent_local like 't:%' and pl.local_id = substr(l.parent_local, 3)
+    left join tasks pt on pt.project_id = l.project_id and pt.id::text = pl.local_id
     where l.getfly_id is not null and t.progress >= 100 and ${editableBy(user)}
     order by p.name, t.sort, t.name`;
   let statuses: Map<number, string> | null = null;
+  const gfNames = new Map<number, string>();
   if (rows.length && getflyStatus().configured) {
-    try { statuses = await getflyTaskStatuses(rows.map((r) => Number(r.getflyId)), false); } catch (err) {
+    try { statuses = await getflyTaskStatuses([...new Set(rows.flatMap((r) => [Number(r.getflyId), ...(r.parentGetflyId ? [Number(r.parentGetflyId)] : [])]))], false, gfNames); } catch (err) {
       console.warn('[getfly] không tra được trạng thái việc:', (err as Error).message);
     }
   }
@@ -918,7 +941,22 @@ export async function pendingDone(user: Pick<D.UserRow, 'id' | 'email'>): Promis
     }
     if (status === undefined && r.completedAt) continue;
     if (r.completedAt) await sql`update getfly_links set completed_at = null where project_id = ${r.projectId} and local_id = ${r.taskId}`;
-    out.push({ projectId: r.projectId, projectName: r.projectName, taskId: r.taskId, name: r.name, getflyId: Number(r.getflyId), getflyCode: r.getflyCode });
+    const gfName = (gfNames.get(Number(r.getflyId)) ?? '').trim();
+    // Việc cha trên Getfly: việc cha (t:<việc>) đã có liên kết, hoặc việc cha gắn cho nhóm (g:<khoá> trong getfly_groups).
+    let parent: PendingDone['parent'];
+    if (r.parentGetflyId) {
+      const pn = (gfNames.get(Number(r.parentGetflyId)) ?? '').trim(), name = r.parentName ?? '';
+      parent = { getflyId: Number(r.parentGetflyId), getflyCode: r.parentGetflyCode ?? '', name: name || pn, ...(pn && pn !== name.trim() ? { getflyName: pn } : {}) };
+    } else if (r.parentLocal?.startsWith('g:')) {
+      const g = (r.getflyGroups ?? {})[r.parentLocal.slice(2)];
+      if (g?.id && g.name) parent = { getflyId: Number(g.id), getflyCode: g.code ?? '', name: g.name };
+    }
+    const day = r.doneAt ? vnDay(new Date(r.doneAt)) : r.endDate ? (r.endDate instanceof Date ? vnDay(r.endDate) : String(r.endDate).slice(0, 10)) : vnDay(new Date());
+    out.push({
+      projectId: r.projectId, projectName: r.projectName, taskId: r.taskId, name: r.name, getflyId: Number(r.getflyId), getflyCode: r.getflyCode,
+      ...(gfName && gfName !== r.name.trim() ? { getflyName: gfName } : {}),
+      ...(parent && parent.getflyId !== Number(r.getflyId) ? { parent, comment: doneComment(r.name, day) } : {}),
+    });
   }
   return out;
 }

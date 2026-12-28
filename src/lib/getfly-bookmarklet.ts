@@ -8,6 +8,7 @@
 //        location.hash = '#/tasks/?task_id=<id>' -> chờ .modal-content có tên việc -> nút ở .modal-footer "Đang tiến hành"
 //        -> bấm, chọn mục "Hoàn thành" (Getfly gọi v5/projects/change_task_step) -> chờ nút đổi thành "Hoàn thành"
 //        -> bấm sao thứ 5 (.fa-star, sao đã tô có class color-orange). Nút vốn là "Hoàn thành" thì bỏ qua (không chấm sao).
+//      Vừa chuyển xong việc nào thì mở việc cha của nó (item.parent) và gửi bình luận item.comment ("dd/mm: tên việc").
 //      Sau mỗi việc gửi { type: 'vnlab-getfly-done-result', getflyId, ok, already, error } cho cửa sổ Project,
 //      cửa sổ đó gọi POST /api/getfly/mark-done để ghi nhận. Cuối cùng gửi { type: 'vnlab-getfly-done-finished' }.
 // Cách bấm đã kiểm chứng tay trên acs.getflycrm.com ngày 25/11/2026 (21 việc). Getfly đổi giao diện thì sửa các selector dưới đây.
@@ -39,7 +40,7 @@ export const BOOKMARKLET_SOURCE = String.raw`(function () {
       d.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;width:360px;max-width:calc(100vw - 32px);max-height:70vh;overflow:auto;background:#fff;color:#1d1d1f;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:14px 16px;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;text-align:left';
       document.body.appendChild(d);
     }
-    d.innerHTML = '<div style="font-weight:700;margin-bottom:4px">✓ Getfly</div>' + html;
+    d.innerHTML = '<div style="font-weight:700;margin-bottom:4px">Hoàn thành</div>' + html;
     if (buttons && buttons.length) {
       var row = document.createElement('div');
       row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px';
@@ -112,7 +113,7 @@ export const BOOKMARKLET_SOURCE = String.raw`(function () {
       return;
     }
     var preview = items.slice(0, 25).map(function (it) {
-      return '<li>' + esc(it.name) + ' <span style="color:#888">· ' + esc(it.getflyCode || it.getflyId) + '</span></li>';
+      return '<li>' + esc(it.name) + ' <span style="color:#888">· ' + esc(it.getflyCode || it.getflyId) + (it.parent && it.comment ? ' · bình luận ở việc cha: ' + esc(it.comment) : '') + '</span></li>';
     }).join('') + (items.length > 25 ? '<li style="color:#888">… và ' + (items.length - 25) + ' việc nữa</li>' : '');
     show('<b>' + items.length + ' việc</b> → Hoàn thành + 5★<ul style="margin:6px 0 0 18px;padding:0">' + preview + '</ul>',
       [['Huỷ', stop], ['Bắt đầu', run, true]]);
@@ -170,11 +171,13 @@ export const BOOKMARKLET_SOURCE = String.raw`(function () {
     });
     mo.observe(document.body, { childList: true, subtree: true, characterData: true });
     location.hash = target;
-    var name = norm(it.name);
+    /* Tên bên Project có thể đã đổi mà chưa đồng bộ sang Getfly (07/12/2026): nhận cả tên đang có trên Getfly. */
+    var names = [it.name, it.getflyName].map(norm).filter(Boolean);
     try {
       var modal = await poll(function () {
         return visibleModals().filter(function (m) {
-          if (norm(m.textContent.slice(0, 300)).indexOf(name) < 0) return false;
+          var head = norm(m.textContent.slice(0, 300));
+          if (!names.some(function (n) { return head.indexOf(n) >= 0; })) return false;
           var v = verifyTask(m, it);
           if (v === 'no') return false;
           var fresh = before.indexOf(m) < 0;
@@ -228,6 +231,62 @@ export const BOOKMARKLET_SOURCE = String.raw`(function () {
     return rated ? { ok: true } : { ok: true, error: 'Đã hoàn thành nhưng chưa chấm được 5 sao' };
   }
 
+  /* Ghi dòng "dd/mm: tên việc" vào ô bình luận của việc cha rồi bấm Gửi; chỉ báo xong khi thấy dòng đó hiện trong
+     danh sách bình luận. Đã có sẵn dòng y hệt thì bỏ qua. Trả null nếu xong, chuỗi lỗi nếu không. (07/12/2026) */
+  function hasComment(modal, box, text) {
+    var want = norm(text);
+    return arr(modal.querySelectorAll('p, div, span, li')).some(function (el) {
+      return !box.contains(el) && !el.contains(box) && el.children.length < 3 && norm(el.textContent) === want;
+    });
+  }
+  function fillEditor(box, el, text) {
+    var html = '<p>' + esc(text) + '</p>';
+    var tm = window.tinymce, eds = tm ? (tm.editors || (tm.get && tm.get()) || []) : [];
+    var ed = arr(eds).filter(function (e) { try { return box.contains(e.getContainer()); } catch (x) { return false; } })[0];
+    if (ed) {
+      ed.focus(); ed.setContent(html);
+      ['input', 'change', 'keyup'].forEach(function (ev) { try { ed.fire(ev); } catch (x) { /* bỏ qua */ } });
+      try { ed.save(); } catch (x) { /* bỏ qua */ }
+      return true;
+    }
+    var fire = function (t) { ['input', 'change', 'keyup'].forEach(function (ev) { t.dispatchEvent(new Event(ev, { bubbles: true })); }); };
+    if (el.tagName === 'TEXTAREA') {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, text);
+      fire(el); return true;
+    }
+    if (el.tagName === 'IFRAME') {
+      var b = el.contentDocument && el.contentDocument.body;
+      if (!b) return false;
+      b.innerHTML = html; fire(b); return true;
+    }
+    el.focus(); el.innerHTML = html; fire(el); return true;
+  }
+  async function commentParent(it) {
+    var p = it.parent, text = it.comment;
+    var modal = await openFresh({ getflyId: p.getflyId, getflyCode: p.getflyCode, name: p.name, getflyName: p.getflyName });
+    if (!modal) return 'không mở được việc cha "' + p.name + '"';
+    var visible = function (el) { return el.getClientRects().length > 0; };
+    var sends = await poll(function () {
+      var s = arr(modal.querySelectorAll('button, [role="button"], a, input[type="submit"]')).filter(function (el) { return visible(el) && (el.value || el.textContent).trim() === 'Gửi'; });
+      return s.length ? s : null;
+    }, 8000);
+    if (!sends || sends.length !== 1) return 'không xác định được nút Gửi của ô bình luận';
+    var box = null, editor = null;
+    for (var b = sends[0].parentElement; b && b !== modal; b = b.parentElement) {
+      var e = arr(b.querySelectorAll('[contenteditable="true"], textarea, iframe.tox-edit-area__iframe, iframe.cke_wysiwyg_frame')).filter(visible);
+      if (e.length === 1) { box = b; editor = e[0]; break; }
+      if (e.length > 1) break;
+    }
+    if (!box) return 'không tìm được ô nhập bình luận';
+    if (hasComment(modal, box, text)) return null;
+    if (!fillEditor(box, editor, text)) return 'không nhập được nội dung bình luận';
+    await sleep(500);
+    if (sends[0].disabled) return 'nút Gửi chưa bật sau khi nhập nội dung';
+    sends[0].click();
+    var posted = await poll(function () { return modal.isConnected && hasComment(modal, box, text); }, 10000);
+    return posted ? null : 'đã bấm Gửi nhưng chưa thấy bình luận hiện ra — kiểm tra lại việc cha';
+  }
+
   async function run() {
     if (running) return;
     running = true;
@@ -238,6 +297,12 @@ export const BOOKMARKLET_SOURCE = String.raw`(function () {
       show((i + 1) + '/' + items.length + ' · <b>' + esc(it.name) + '</b><br><span style="color:#888">xong ' + ok + ' · sẵn ' + already + ' · lỗi ' + failed.length + '</span>', [['Dừng', function () { cancelled = true; }]]);
       var r;
       try { r = await markOne(it); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+      /* Chỉ bình luận khi chính lượt này vừa chuyển việc sang Hoàn thành (việc xong sẵn thì không, tránh ghi trùng). */
+      if (r.ok && !r.already && it.parent && it.comment && !cancelled) {
+        var ce;
+        try { ce = await commentParent(it); } catch (e) { ce = String((e && e.message) || e); }
+        if (ce) r.error = (r.error ? r.error + '; ' : 'Đã hoàn thành nhưng ') + 'chưa bình luận được ở việc cha: ' + ce;
+      }
       if (r.ok && r.already) already++; else if (r.ok) ok++; else failed.push(it.name + ': ' + r.error);
       if (r.ok && r.error) notes.push(it.name + ': ' + r.error);
       send({ type: 'vnlab-getfly-done-result', getflyId: it.getflyId, ok: !!r.ok, already: !!r.already, error: r.error || null });

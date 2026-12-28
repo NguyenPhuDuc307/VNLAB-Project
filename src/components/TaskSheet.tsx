@@ -146,10 +146,10 @@ export function TaskSheet({ open, onClose, project, task, groupId = null, phaseI
                 {parentOptions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </Select>
             </Field>
-            <Field label="Tiến độ" hint={<span className="num">{progress}%{children.length ? " · Tự tổng hợp" : ""}</span>}>
-              <div className="flex h-11 items-center gap-2">
-                <input type="range" min={0} max={100} step={5} disabled={children.length > 0} value={progress} onChange={(e) => setF({ ...f, progress: Number(e.target.value) })} className="w-full accent-[var(--primary)]" aria-label="Tiến độ" />
-                <Input type="number" min={0} max={100} disabled={children.length > 0} value={progress} onChange={(e) => setF({ ...f, progress: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} className="num w-16 shrink-0 text-center" />
+            <Field group label="Tiến độ" hint={<span className="num">{progress}%{children.length ? " · Tự tổng hợp" : ""}</span>}>
+              <div className="grid h-11 grid-cols-[minmax(0,1fr)_4.5rem] items-center gap-2">
+                <input type="range" min={0} max={100} step={5} disabled={children.length > 0} value={progress} onChange={(e) => setF({ ...f, progress: Number(e.target.value) })} className="min-w-0 w-full accent-[var(--primary)]" aria-label="Tiến độ" />
+                <Input type="number" min={0} max={100} disabled={children.length > 0} value={progress} onChange={(e) => setF({ ...f, progress: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} aria-label="Tiến độ (%)" className="num min-w-0 text-center" />
               </div>
             </Field>
             <Field label="Phụ trách">

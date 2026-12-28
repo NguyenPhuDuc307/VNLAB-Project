@@ -1,4 +1,4 @@
-// Bản nháp KPI tháng trên Getfly (bookmarklet "✓ KPI", src/lib/getfly-kpi-bookmarklet.ts) — chép mẫu KPI tháng 11/2026:
+// Bản nháp KPI tháng trên Getfly (bookmarklet "KPI", src/lib/getfly-kpi-bookmarklet.ts) — chép mẫu KPI tháng 11/2026:
 // 3 chỉ tiêu tự nhập "Triển khai" (giá trị 1, trọng số 90, mô tả = các dòng lịch dự kiến theo nhóm), "Bám sát deadline" (0 / 10),
 // "Báo cáo định kỳ" (0 / 0); hiệu lực từ ngày 1 tới ngày cuối tháng; tên "YYYY_MM_PM_ <họ tên>".
 // Lịch dự kiến: việc lá (không có việc con) giao cho người dùng, có ngày chồng lên tháng; cắt theo tháng;

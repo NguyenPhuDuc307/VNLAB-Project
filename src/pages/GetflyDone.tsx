@@ -6,11 +6,11 @@ import { useGetflyStatus } from '../components/GetflyBox';
 import { api } from '../lib/api';
 import { MSG_FINISHED, MSG_LIST, MSG_READY, MSG_RESULT, MSG_SAVED, MSG_START, MSG_STARTED } from '../lib/getfly-bookmarklet';
 
-export type PendingDone = { projectId: string; projectName: string; taskId: string; name: string; getflyId: number; getflyCode: string };
+export type PendingDone = { projectId: string; projectName: string; taskId: string; name: string; getflyId: number; getflyCode: string; getflyName?: string; parent?: { getflyId: number; getflyCode: string; name: string; getflyName?: string }; comment?: string };
 type ItemState = { status: 'waiting' | 'done' | 'already' | 'error'; error?: string | null; saved?: boolean; saveError?: string };
 
 /**
- * Cửa sổ bật lên do bookmarklet "✓ Getfly" mở từ tab Getfly (src/lib/getfly-bookmarklet.ts):
+ * Cửa sổ bật lên do bookmarklet "Hoàn thành" mở từ tab Getfly (src/lib/getfly-bookmarklet.ts):
  * lấy danh sách việc xong 100% chưa đánh dấu, gửi về tab Getfly (postMessage, chỉ origin Getfly), nhận kết quả từng việc
  * và ghi nhận ở server (POST /api/getfly/mark-done). Cùng origin với Project nên dùng luôn phiên đăng nhập.
  */
@@ -32,7 +32,7 @@ export function GetflyDonePage() {
     if (sent.current || !opener || !origin || (!list.data && !list.error)) return;
     sent.current = true;
     if (list.error) { opener.postMessage({ type: MSG_LIST, items: [], error: (list.error as Error).message }, origin); return; }
-    opener.postMessage({ type: MSG_LIST, items: list.data!.map(({ projectName, taskId, name, getflyId, getflyCode }) => ({ projectName, taskId, name, getflyId, getflyCode })) }, origin);
+    opener.postMessage({ type: MSG_LIST, items: list.data!.map(({ projectName, taskId, name, getflyId, getflyCode, getflyName, parent, comment }) => ({ projectName, taskId, name, getflyId, getflyCode, getflyName, parent, comment })) }, origin);
   }, [opener, origin, list.data, list.error]);
   // Việc server không nhận (Getfly chưa hoàn thành…) — báo lại cho khung nổi trên Getfly khi xong.
   const rejectedRef = useRef<{ getflyId: number; reason: string }[]>([]);
@@ -111,7 +111,7 @@ export function GetflyDonePage() {
       ) : (
         <>
           {!opener && (
-            <p className="text-[12px] text-muted">Mở bằng nút ✓ Getfly trên Getfly.</p>
+            <p className="text-[12px] text-muted">Mở bằng nút Hoàn thành trên Getfly.</p>
           )}
           <p>
             <b>{items.length}</b> việc chờ
@@ -131,6 +131,7 @@ export function GetflyDonePage() {
                     </span>
                     <span className="min-w-0 flex-1 break-words">
                       {it.name}
+                      {it.parent && it.comment && <span className="block text-[12px] text-muted">Bình luận ở “{it.parent.name}”: {it.comment}</span>}
                       <span className="block text-[12px] text-muted">{it.projectName} · {it.getflyCode || it.getflyId}{s?.status === 'already' ? ' · sẵn' : ''}{s && s.status !== 'error' && !s.saved && !s.saveError ? ' · đang ghi nhận…' : ''}</span>
                       {(s?.error || s?.saveError) && <span className="block text-[12px] text-danger">{s.saveError ?? s.error}</span>}
                     </span>
