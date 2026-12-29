@@ -40,7 +40,7 @@ if (PROD && !process.env.PROJECT_LOGTO_APP_ID) console.warn('[project] chưa đ�
 const DEV_LOGIN = !PROD && process.env.PROJECT_DEV_LOGIN === '1';
 const COOKIE = 'prj_session';
 // Phiên bản chính sách bảo mật người dùng phải đồng ý (đổi khi chính sách đổi).
-const POLICY_VERSION = '2026-11-09';
+const POLICY_VERSION = '2026-12-29';
 const SESSION_DAYS = 30;
 
 type Env = { Variables: Record<string, never> };

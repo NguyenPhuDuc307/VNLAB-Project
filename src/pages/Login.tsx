@@ -144,7 +144,7 @@ export function Consent({ user }: { user: User }) {
         <h1 className="mt-2 text-[24px] font-extrabold leading-tight tracking-tight">{user.consentAt ? 'Chính sách đã được cập nhật' : 'Trước khi bắt đầu'}</h1>
         <div className="mb-5 mt-3 space-y-2 text-sm leading-relaxed text-ink-2">
           <p>VNLab lưu những gì bạn nhập (dự án, việc, người được mời) cùng email, tên và ảnh từ VNLab ID.</p>
-          <p>Dữ liệu chỉ dùng để chạy ứng dụng, không quảng cáo, không bán cho ai.</p>
+          <p>Dữ liệu chỉ dùng để chạy ứng dụng, không quảng cáo, không bán cho ai. Việc chỉ được chép sang Google hoặc Getfly khi chủ dự án bật liên kết.</p>
           <p>Bạn có thể tải dữ liệu hoặc xoá tài khoản trong Cài đặt.</p>
         </div>
         <label className="mb-4 flex items-start gap-2.5 text-[13px] leading-snug text-ink-2">
